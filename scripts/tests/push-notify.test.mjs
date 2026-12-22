@@ -96,6 +96,25 @@ test("new order pushes to every store member device without customer details", a
     "expired (410) subscription must be deleted");
 });
 
+test("new order push names the pickup time only when the customer chose one", async () => {
+  const bodyFor = async extra => {
+    const supabase = fakeSupabase({
+      order_push_notifications: () => ({ data: [{ order_id: "order-1" }], error: null }),
+      tenants: () => ({ data: [{ id: "tenant-1", name: "老張麵店" }], error: null }),
+      memberships: () => ({ data: [{ user_id: "u1" }], error: null }),
+      push_subscriptions: state => state.op === "select"
+        ? { data: [{ id: "s1", endpoint: "https://fcm.googleapis.com/fcm/send/1", p256dh: "k1", auth_secret: "a1", failure_count: 0 }], error: null }
+        : { data: null, error: null },
+    });
+    const sender = fakeSender();
+    await notifyNewOrder({ supabase, tenantSlug: "laozhang", order: { ...order, ...extra }, env, sender });
+    return sender.sent[0].payload.body;
+  };
+  assert.match(await bodyFor({ requested_pickup_at: "2026-12-22T09:30:00+00:00" }), /17:30 取餐/);
+  assert.doesNotMatch(await bodyFor({ requested_pickup_at: null }), /取餐/);
+  assert.doesNotMatch(await bodyFor({}), /取餐/);
+});
+
 test("checkout replay of an already-notified order sends nothing", async () => {
   const supabase = fakeSupabase({
     order_push_notifications: () => ({ data: [], error: null }),

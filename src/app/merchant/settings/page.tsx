@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOutMerchant } from "@/lib/merchant-sign-out";
+import { PICKUP_INTERVALS } from "@/lib/pickup-time.mjs";
 import "./settings.css";
 
 const days = [
@@ -16,7 +17,11 @@ type Day = typeof days[number]["key"];
 type Slot = { open: string; close: string };
 type Hours = Partial<Record<Day, Slot[]>>;
 type Membership = { tenant_id: string; role: string; tenants: { id: string; name: string; slug: string } | null };
-type Settings = { is_accepting_orders: boolean; prep_time_minutes: number; weekly_hours: Hours; closed_dates: string[] };
+type Settings = {
+  is_accepting_orders: boolean; prep_time_minutes: number; weekly_hours: Hours; closed_dates: string[];
+  // NULL: customers cannot choose a pickup time. Missing: the database does not have the setting yet.
+  pickup_interval_minutes?: number | null;
+};
 const defaultSettings: Settings = { is_accepting_orders: true, prep_time_minutes: 20, weekly_hours: {}, closed_dates: [] };
 
 export default function MerchantSettingsPage() {
@@ -95,7 +100,8 @@ export default function MerchantSettingsPage() {
       const response = await fetch("/api/merchant/settings", {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tenantId, isAcceptingOrders,
-          prepTimeMinutes: settings.prep_time_minutes, weeklyHours: settings.weekly_hours, closedDates: settings.closed_dates }),
+          prepTimeMinutes: settings.prep_time_minutes, weeklyHours: settings.weekly_hours, closedDates: settings.closed_dates,
+          ...(settings.pickup_interval_minutes !== undefined ? { pickupIntervalMinutes: settings.pickup_interval_minutes } : {}) }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || "儲存失敗。");
@@ -116,7 +122,7 @@ export default function MerchantSettingsPage() {
 
   return <main className="merchant-settings-shell">
     <header className="merchant-settings-header"><Link href="/" className="merchant-settings-brand">好在有食光 <span>店家管理</span></Link>
-      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
+      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/stats">營業統計</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
     <section className="merchant-settings-intro"><span>STORE OPERATIONS</span><h1>營業設定</h1><p>設定每週營業時間、公休日、接單開關與預計備餐時間。</p>
       {memberships.length > 1 && <label>管理店家<select value={tenantId} onChange={event => { setTenantId(event.target.value); void load(event.target.value); }}>{memberships.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}</select></label>}
       {selected && <small>目前店家：{selected.name}</small>}
@@ -138,6 +144,7 @@ export default function MerchantSettingsPage() {
         <div className="closed-date-list">{settings.closed_dates.map(date => <span key={date}>{date}<button onClick={() => setSettings(s => ({ ...s, closed_dates: s.closed_dates.filter(item => item !== date) }))}>移除</button></span>)}</div>
       </section>
       <section className="settings-card prep-time-card"><div><h2>預計備餐時間</h2><p>顯示於顧客點餐頁，範圍 5–180 分鐘。</p></div><label><input type="number" min="5" max="180" step="5" value={settings.prep_time_minutes} onChange={event => setSettings(s => ({ ...s, prep_time_minutes: Number(event.target.value) }))} /> 分鐘</label></section>
+      {settings.pickup_interval_minutes !== undefined && <section className="settings-card prep-time-card"><div><h2>外帶取餐時間</h2><p>開放後，外帶客人結帳時可以選當天的取餐時間；不開放就一律盡快製作。</p></div><label><select aria-label="外帶取餐時間" value={settings.pickup_interval_minutes ?? ""} onChange={event => setSettings(s => ({ ...s, pickup_interval_minutes: event.target.value ? Number(event.target.value) : null }))}><option value="">不開放客人選時間</option>{PICKUP_INTERVALS.map(minutes => <option key={minutes} value={minutes}>開放，每 {minutes} 分鐘一格</option>)}</select></label></section>}
       <button className="save-settings" disabled={saving} onClick={() => void save()}>{saving ? "儲存中…" : "儲存營業設定"}</button>
     </>}
   </main>;

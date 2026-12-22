@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { liveMemberships } from "@/lib/merchant-tenants";
 import { isSoldOutColumnUnavailable, isSoldOutToday, taipeiDateString } from "@/lib/store-hours.mjs";
+import { isColumnMissing } from "@/lib/optional-columns.mjs";
+import { photoUrl } from "@/lib/product-photo.mjs";
 
 export const runtime = "nodejs";
 
@@ -56,15 +58,18 @@ export async function GET(request: NextRequest) {
     return fail("沒有這間店的管理權限。", 403);
   }
 
-  type MerchantProduct = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number; created_at: string; sold_out_on?: string | null };
+  type MerchantProduct = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number; created_at: string; sold_out_on?: string | null; photo_path?: string | null };
   const baseColumns = "id,category_id,name,description,price,is_available,sort_order,created_at";
   const productQuery = (columns: string) => supabase.from("products").select(columns)
     .eq("tenant_id", tenantId).order("sort_order").order("name").returns<MerchantProduct[]>();
   const [{ data: categories, error: categoryError }, productResult] = await Promise.all([
     supabase.from("categories").select("id,name,sort_order,is_active").eq("tenant_id", tenantId).order("sort_order").order("name"),
-    productQuery(baseColumns + ",sold_out_on"),
+    productQuery(baseColumns + ",sold_out_on,photo_path"),
   ]);
   let { data: products, error: productError } = productResult;
+  // Before the photo migration the page simply has no photo buttons.
+  const photosSupported = !isColumnMissing(productError, "photo_path");
+  if (!photosSupported) ({ data: products, error: productError } = await productQuery(baseColumns + ",sold_out_on"));
   // Before the sold-out migration is applied the column is missing; keep the
   // menu manageable and just hide the 今日售完 button.
   let soldOutSupported = true;
@@ -78,8 +83,12 @@ export async function GET(request: NextRequest) {
   const role = (memberships || []).find((membership) => membership.tenant_id === tenantId)?.role;
   return NextResponse.json({
     categories: categories || [],
-    products: (products || []).map(({ sold_out_on, ...product }) => ({ ...product, sold_out_today: isSoldOutToday(sold_out_on ?? null, now) })),
+    products: (products || []).map(({ sold_out_on, photo_path, ...product }) => ({
+      ...product, sold_out_today: isSoldOutToday(sold_out_on ?? null, now),
+      photo_url: photoUrl(process.env.NEXT_PUBLIC_SUPABASE_URL, photo_path),
+    })),
     soldOutSupported,
+    photosSupported: photosSupported && soldOutSupported,
     canManage: role === "owner" || role === "manager",
   }, {
     headers: { "Cache-Control": "no-store" },

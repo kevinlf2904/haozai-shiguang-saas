@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { liveMemberships } from "@/lib/merchant-tenants";
+import { PICKUP_INTERVALS, selectWithPickupColumns } from "@/lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 
@@ -9,7 +10,7 @@ const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 type Day = typeof days[number];
 type Slot = { open: string; close: string };
 type Hours = Partial<Record<Day, Slot[]>>;
-type SettingsBody = { tenantId?: unknown; isAcceptingOrders?: unknown; prepTimeMinutes?: unknown; weeklyHours?: unknown; closedDates?: unknown };
+type SettingsBody = { tenantId?: unknown; isAcceptingOrders?: unknown; prepTimeMinutes?: unknown; weeklyHours?: unknown; closedDates?: unknown; pickupIntervalMinutes?: unknown };
 
 function validHours(value: unknown): value is Hours {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -62,9 +63,10 @@ export async function GET(request: NextRequest) {
   const tenantId = request.nextUrl.searchParams.get("tenantId");
   if (!tenantId) return NextResponse.json({ memberships: memberships || [] }, { headers: { "Cache-Control": "no-store" } });
   if (!(memberships || []).some(item => item.tenant_id === tenantId)) return fail("沒有這間店的查看權限。", 403);
-  const { data, error: settingsError } = await supabase.from("store_settings")
-    .select("tenant_id,is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates,updated_at")
-    .eq("tenant_id", tenantId).maybeSingle();
+  // Before the pickup-time migration the column is missing and the page hides that setting.
+  const { data, error: settingsError } = await selectWithPickupColumns(
+    columns => supabase.from("store_settings").select(columns).eq("tenant_id", tenantId).maybeSingle(),
+    "pickup_interval_minutes", "tenant_id,is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates,updated_at");
   if (settingsError) return fail("無法讀取營業設定，請確認資料庫 Migration。", 503);
   const role = memberships.find(item => item.tenant_id === tenantId)?.role;
   return NextResponse.json({
@@ -85,10 +87,16 @@ export async function PUT(request: NextRequest) {
   if (!Number.isInteger(body.prepTimeMinutes) || (body.prepTimeMinutes as number) < 5 || (body.prepTimeMinutes as number) > 180) return fail("備餐時間需介於 5 至 180 分鐘。", 400);
   if (!validHours(body.weeklyHours)) return fail("營業時間格式錯誤；每日最多兩個時段，且結束時間須晚於開始時間。", 400);
   if (!validDates(body.closedDates)) return fail("公休日格式錯誤，最多可設定 90 天且不可重複。", 400);
+  // Optional: left out by a page opened before the migration. NULL turns the choice off.
+  const pickupInterval = body.pickupIntervalMinutes;
+  if (pickupInterval !== undefined && pickupInterval !== null && !PICKUP_INTERVALS.includes(pickupInterval as number)) {
+    return fail("取餐時間間隔格式錯誤。", 400);
+  }
   const { data, error } = await supabase.from("store_settings").upsert({
     tenant_id: body.tenantId, is_accepting_orders: body.isAcceptingOrders,
     prep_time_minutes: body.prepTimeMinutes, weekly_hours: body.weeklyHours,
     closed_dates: body.closedDates, updated_at: new Date().toISOString(),
+    ...(pickupInterval !== undefined ? { pickup_interval_minutes: pickupInterval } : {}),
   }, { onConflict: "tenant_id" }).select().single();
   if (error) {
     if (error.message === "tenant_not_active") return fail("店家通過平台審核後才能開始接單。", 409);

@@ -11,6 +11,8 @@ export function getTrustedClientIp(
   env?: TrustedClientIpEnv,
 ): string | null;
 
+export function clientNetwork(ip: string): string;
+
 export function getTrustedVercelClientIp(headers: {
   get(name: string): string | null;
 }): string | null;

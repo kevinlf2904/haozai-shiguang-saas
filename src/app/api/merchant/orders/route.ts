@@ -11,6 +11,8 @@ import {
   sliceActiveOrderWindow,
   TERMINAL_ORDER_STATUSES,
 } from "@/lib/polling-policy.mjs";
+import { selectWithPickupColumns } from "@/lib/pickup-time.mjs";
+import { selectWithOptionalColumn } from "@/lib/optional-columns.mjs";
 
 export const runtime = "nodejs";
 
@@ -24,8 +26,17 @@ const transitions: Record<OrderStatus, OrderStatus[]> = {
   completed: [],
   cancelled: [],
 };
+// A mistyped 店內加單 may already be marked ready or completed; the store can still
+// void it. Same exception as enforce_order_status_transition in the database.
+const canVoid = (source: unknown, from: OrderStatus, to: OrderStatus) =>
+  typeof source === "string" && source !== "online" && (from === "ready" || from === "completed") && to === "cancelled";
 const ORDER_SELECT =
   "id,order_number,customer_name,customer_phone,fulfillment,table_label,note,status,payment_status,total,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))";
+type OrderRow = { id: string; status: string; created_at: string };
+type OrdersResult = { data: OrderRow[] | null; error: { code?: string; message: string } | null };
+const readOrders = (query: (columns: string) => PromiseLike<OrdersResult>) =>
+  selectWithOptionalColumn(
+    columns => selectWithPickupColumns(query, "requested_pickup_at,due_at", columns), "source", ORDER_SELECT);
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status });
 
 async function authenticatedClient() {
@@ -48,19 +59,21 @@ export async function GET(request: NextRequest) {
   if (scope === "active") {
     const cutoffIso = buildActiveOrdersCutoffIso();
     const [activeResult, recentTerminalResult] = await Promise.all([
-      supabase
+      readOrders(columns => supabase
         .from("orders")
-        .select(ORDER_SELECT)
+        .select(columns)
         .in("status", [...ACTIVE_ORDER_STATUSES])
         .order("created_at", { ascending: false })
-        .limit(ACTIVE_ORDERS_SAFETY_LIMIT + 1),
-      supabase
+        .limit(ACTIVE_ORDERS_SAFETY_LIMIT + 1)
+        .returns<OrderRow[]>()),
+      readOrders(columns => supabase
         .from("orders")
-        .select(ORDER_SELECT)
+        .select(columns)
         .in("status", [...TERMINAL_ORDER_STATUSES])
         .gte("created_at", cutoffIso)
         .order("created_at", { ascending: false })
-        .limit(RECENT_TERMINAL_ORDERS_LIMIT),
+        .limit(RECENT_TERMINAL_ORDERS_LIMIT)
+        .returns<OrderRow[]>()),
     ]);
 
     if (activeResult.error || recentTerminalResult.error) {
@@ -83,11 +96,12 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const { data, error: queryError } = await supabase
+  const { data, error: queryError } = await readOrders(columns => supabase
     .from("orders")
-    .select(ORDER_SELECT)
+    .select(columns)
     .order("created_at", { ascending: false })
-    .limit(ALL_ORDERS_LIMIT);
+    .limit(ALL_ORDERS_LIMIT)
+    .returns<OrderRow[]>());
   if (queryError) return error("無法讀取訂單，請確認帳號已加入店家並具備訂單讀取權限。", 403);
   return NextResponse.json(
     {
@@ -154,13 +168,14 @@ export async function PATCH(request: NextRequest) {
     return error("不支援的訂單狀態。", 400);
   }
 
-  const { data: current, error: readError } = await supabase
-    .from("orders").select("status").eq("id", body.orderId).maybeSingle();
+  const { data: current, error: readError } = await selectWithOptionalColumn(
+    columns => supabase.from("orders").select(columns).eq("id", body.orderId as string)
+      .returns<{ status: OrderStatus; source?: string }[]>().maybeSingle(), "source", "status");
   if (readError || !current) return error("找不到訂單或沒有查看權限。", 404);
 
-  const currentStatus = current.status as OrderStatus;
+  const currentStatus = current.status;
   const nextStatus = body.status as OrderStatus;
-  if (!transitions[currentStatus].includes(nextStatus)) {
+  if (!transitions[currentStatus].includes(nextStatus) && !canVoid(current.source, currentStatus, nextStatus)) {
     return error("此訂單目前不能進行這項狀態變更。", 409);
   }
 

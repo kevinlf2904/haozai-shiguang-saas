@@ -9,6 +9,8 @@ import {
   shouldPollDocument,
   type MerchantOrdersScope,
 } from "@/lib/polling-policy.mjs";
+import { formatPickupTime, sortOrdersByDueTime } from "@/lib/pickup-time.mjs";
+import { STORE_ORDER_SOURCES } from "@/lib/merchant-order.mjs";
 import PushSetup from "./push-setup";
 import OrderIntakeControl from "./order-intake-control";
 import "./orders.css";
@@ -20,6 +22,8 @@ type MerchantOrder = {
   id: string; order_number: number; customer_name: string; customer_phone: string;
   fulfillment: "takeaway" | "dine_in"; table_label: string | null; note: string;
   status: OrderStatus; payment_status: string; total: number; created_at: string;
+  requested_pickup_at?: string | null; due_at?: string | null;
+  source?: "online" | "phone" | "walk_in";
   order_items: OrderItem[];
 };
 
@@ -29,12 +33,25 @@ const labels: Record<OrderStatus, string> = {
 };
 // Mirrors the API and database transition guard: cancelling is allowed until the food is ready.
 const cancellableStatuses: OrderStatus[] = ["pending", "accepted", "preparing"];
+// Orders the store keyed in itself can be voided later too, in case of a typing mistake.
+const canCancel = (order: MerchantOrder) => cancellableStatuses.includes(order.status)
+  || (Boolean(order.source) && order.source !== "online" && (order.status === "ready" || order.status === "completed"));
 const nextAction: Partial<Record<OrderStatus, { status: OrderStatus; label: string }>> = {
   pending: { status: "accepted", label: "接受訂單" },
   accepted: { status: "preparing", label: "開始製作" },
   preparing: { status: "ready", label: "通知取餐" },
   ready: { status: "completed", label: "完成訂單" },
 };
+
+const SORT_STORAGE_KEY = "haoshiguang_merchant_orders_sort";
+
+/** "17:30" for a chosen time, "盡快（約 12:20）" otherwise; empty for orders older than this feature. */
+function dueLabel(order: MerchantOrder) {
+  const chosen = formatPickupTime(order.requested_pickup_at);
+  if (chosen) return chosen;
+  const due = formatPickupTime(order.due_at);
+  return due ? `盡快（約 ${due}）` : "";
+}
 
 function money(value: number) {
   return new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(value);
@@ -47,6 +64,7 @@ export default function MerchantOrdersPage() {
   const [activeOrdersTruncated, setActiveOrdersTruncated] = useState(false);
   const [activeOrdersLimit, setActiveOrdersLimit] = useState(500);
   const [filter, setFilter] = useState<"all" | OrderStatus>("all");
+  const [sortByDue, setSortByDue] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
@@ -112,7 +130,8 @@ export default function MerchantOrdersPage() {
               if ("Notification" in window && Notification.permission === "granted") {
                 for (const order of arrivals) {
                   new Notification("好在有食光｜收到新訂單", {
-                    body: `訂單 #${order.order_number} · NT${Number(order.total).toLocaleString("zh-TW")}`,
+                    body: `訂單 #${order.order_number} · NT${Number(order.total).toLocaleString("zh-TW")}` +
+                      (order.requested_pickup_at ? ` · ${formatPickupTime(order.requested_pickup_at)} 取餐` : ""),
                     tag: `haoshiguang-order-${order.id}`,
                   });
                 }
@@ -139,6 +158,11 @@ export default function MerchantOrdersPage() {
 
   loadOrdersRef.current = () => { void loadOrders(); };
 
+  // The chosen order is remembered on this device; storage can be blocked, so it is optional.
+  useEffect(() => {
+    try { setSortByDue(window.localStorage.getItem(SORT_STORAGE_KEY) === "due"); } catch { /* keep the default */ }
+  }, []);
+
   useEffect(() => {
     const refreshWhenVisible = () => {
       if (shouldPollDocument(document.visibilityState)) void loadOrders();
@@ -163,6 +187,12 @@ export default function MerchantOrdersPage() {
     scopeRef.current = nextScope;
     setScope(nextScope);
     void loadOrders(nextScope);
+  }
+
+  function toggleSort() {
+    const next = !sortByDue;
+    setSortByDue(next);
+    try { window.localStorage.setItem(SORT_STORAGE_KEY, next ? "due" : "newest"); } catch { /* keep it for this visit only */ }
   }
 
   async function enableAlerts() {
@@ -223,7 +253,7 @@ export default function MerchantOrdersPage() {
   function cancelOrder(order: MerchantOrder) {
     const message = order.status === "pending"
       ? `確定要拒絕訂單 #${order.order_number} 嗎？拒絕後無法復原。`
-      : `確定要取消訂單 #${order.order_number} 嗎？取消後無法復原，請記得通知顧客。`;
+      : `確定要取消訂單 #${order.order_number} 嗎？取消後無法復原，也不會算進營業額${order.source && order.source !== "online" ? "" : "，請記得通知顧客"}。`;
     if (!window.confirm(message)) return;
     void updateStatus(order, "cancelled");
   }
@@ -239,23 +269,27 @@ export default function MerchantOrdersPage() {
     router.refresh();
   }
 
-  const visibleOrders = filter === "all" ? orders : orders.filter(order => order.status === filter);
+  const filteredOrders = filter === "all" ? orders : orders.filter(order => order.status === filter);
+  const visibleOrders = sortByDue ? sortOrdersByDueTime(filteredOrders) : filteredOrders;
   const pendingCount = orders.filter(order => order.status === "pending").length;
 
   return <main className="merchant-orders-shell">
     <header className="merchant-orders-header">
       <Link href="/" className="merchant-orders-brand">好在有食光 <span>店家管理</span></Link>
-      <div><Link className="refresh-button" href="/merchant/products">商品管理</Link><Link className="refresh-button" href="/merchant/modifiers">規格與加購</Link><Link className="refresh-button" href="/merchant/settings">營業設定</Link><Link className="refresh-button" href="/merchant/profile">店家資料</Link><Link className="refresh-button" href="/merchant/members">會員管理</Link><button className="signout-button" onClick={signOut}>登出</button></div>
+      <div><Link className="refresh-button" href="/merchant/stats">營業統計</Link><Link className="refresh-button" href="/merchant/products">商品管理</Link><Link className="refresh-button" href="/merchant/modifiers">規格與加購</Link><Link className="refresh-button" href="/merchant/settings">營業設定</Link><Link className="refresh-button" href="/merchant/profile">店家資料</Link><Link className="refresh-button" href="/merchant/members">會員管理</Link><button className="signout-button" onClick={signOut}>登出</button></div>
     </header>
     <StoreReviewNotice />
     <section className="merchant-orders-intro">
       <div><span className="merchant-orders-kicker">ORDER MANAGEMENT</span><h1>訂單管理</h1><p>即時查看顧客訂單，並更新備餐進度。</p></div>
-      <div className="pending-counter"><strong>{pendingCount}</strong><span>筆待接單</span></div>
+      <div className="merchant-orders-intro-actions"><Link className="add-order-link" href="/merchant/orders/new">＋ 店內加單</Link><div className="pending-counter"><strong>{pendingCount}</strong><span>筆待接單</span></div></div>
     </section>
     <OrderIntakeControl />
     <section className="order-alert-toolbar" aria-label="新訂單提醒設定">
       <div className="order-refresh-status"><span className="order-live-dot" />每 30 秒自動更新 · 僅於此頁可見時檢查（{scope === "active" ? "進行中與近 24 小時" : "近 100 筆歷史訂單"}）</div>
       <div className="order-toolbar-actions">
+        <button type="button" className={sortByDue ? "order-alert-toggle enabled" : "order-alert-toggle"} onClick={toggleSort}>
+          {sortByDue ? "目前依出餐順序 · 改為最新在上" : "依出餐順序排列"}
+        </button>
         <button type="button" className="order-alert-toggle" onClick={toggleScope}>
           {scope === "active" ? "顯示歷史訂單" : "僅看進行中／近 24 小時"}
         </button>
@@ -286,17 +320,18 @@ export default function MerchantOrdersPage() {
           const action = nextAction[order.status];
           return <article className={"merchant-order-card" + (newOrderIds.includes(order.id) ? " is-new-order" : "")} key={order.id}>
             <div className="merchant-order-top">
-              <div><span className="merchant-order-number">訂單 #{order.order_number}</span><span className={"order-status status-" + order.status}>{labels[order.status]}</span></div>
+              <div><span className="merchant-order-number">訂單 #{order.order_number}</span><span className={"order-status status-" + order.status}>{labels[order.status]}</span>{order.source && order.source !== "online" && <span className="order-source">{STORE_ORDER_SOURCES[order.source]}</span>}</div>
               <time dateTime={order.created_at}>{new Date(order.created_at).toLocaleString("zh-TW", { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hour12:false })}</time>
             </div>
-            <div className="merchant-order-customer"><strong>{order.customer_name}</strong><a href={"tel:" + order.customer_phone}>{order.customer_phone}</a><span>{order.fulfillment === "dine_in" ? "內用 · " + (order.table_label || "未填桌號") : "外帶"}</span></div>
+            <div className="merchant-order-customer"><strong>{order.customer_name}</strong>{order.customer_phone && <a href={"tel:" + order.customer_phone}>{order.customer_phone}</a>}<span>{order.fulfillment === "dine_in" ? "內用 · " + (order.table_label || "未填桌號") : "外帶"}</span></div>
+            {dueLabel(order) && <p className={"merchant-order-due" + (order.requested_pickup_at ? " is-scheduled" : "")}>{order.fulfillment === "dine_in" ? "出餐時間" : "取餐時間"} <strong>{dueLabel(order)}</strong></p>}
             <ul className="merchant-order-items">{order.order_items.map(item => <li key={item.id}><span>{item.product_name} × {item.quantity}{item.order_item_options?.length ? <small className="order-item-options">{item.order_item_options.map(option => option.group_name + "：" + option.option_name).join(" · ")}</small> : null}</span><strong>{money(item.line_total)}</strong></li>)}</ul>
             {order.note && <p className="merchant-order-note">備註：{order.note}</p>}
             <div className="merchant-order-bottom"><div><span className={"payment-badge " + (order.payment_status === "paid" ? "is-paid" : "is-unpaid")}>{order.payment_status === "paid" ? "已付款" : "未付款"}</span><strong>{money(order.total)}</strong></div>
               <div className="merchant-order-actions">
                 {order.status !== "cancelled" && order.payment_status === "unpaid" && <button className="mark-paid" disabled={busyId === order.id} onClick={() => updatePayment(order, "paid")}>標記已付款</button>}
                 {order.payment_status === "paid" && <button className="undo-paid" disabled={busyId === order.id} onClick={() => updatePayment(order, "unpaid")}>改回未付款</button>}
-                {cancellableStatuses.includes(order.status) && <button className="reject-order" disabled={busyId === order.id} onClick={() => cancelOrder(order)}>{order.status === "pending" ? "拒絕" : "取消訂單"}</button>}
+                {canCancel(order) && <button className="reject-order" disabled={busyId === order.id} onClick={() => cancelOrder(order)}>{order.status === "pending" ? "拒絕" : cancellableStatuses.includes(order.status) ? "取消訂單" : "作廢"}</button>}
                 {action && <button className="advance-order" disabled={busyId === order.id} onClick={() => void updateStatus(order, action.status)}>{busyId === order.id ? "更新中…" : action.label}</button>}
               </div>
             </div>

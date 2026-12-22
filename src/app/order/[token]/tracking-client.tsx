@@ -9,6 +9,7 @@ import {
   shouldPollDocument,
 } from "@/lib/polling-policy.mjs";
 import { trackingStepMarker } from "@/lib/storefront-display.mjs";
+import { formatPickupTime } from "@/lib/pickup-time.mjs";
 import "./tracking.css";
 
 type Order = {
@@ -19,6 +20,7 @@ type Order = {
   fulfillment: "takeaway" | "dine_in";
   table_label: string | null;
   created_at: string;
+  requested_pickup_at?: string | null; due_at?: string | null;
   order_items: { id: string; product_name: string; unit_price: number; quantity: number; line_total: number; order_item_options?: { group_name: string; option_name: string; price_delta: number }[] }[];
 };
 
@@ -122,6 +124,9 @@ export default function OrderTrackingClient() {
             </ol>}
             <div className="tracking-details">
               <div><span>取餐方式</span><strong>{order.fulfillment === "takeaway" ? "外帶" : `內用 · ${order.table_label || "未提供桌號"}`}</strong></div>
+              {/* Orders placed before pickup times existed have no due_at and never had this choice. */}
+              {order.fulfillment === "takeaway" && order.due_at &&
+                <div><span>取餐時間</span><strong>{formatPickupTime(order.requested_pickup_at) || "盡快"}</strong></div>}
               <div><span>付款方式</span><strong>現場付款 · {order.payment_status === "paid" ? "已付款" : "尚未付款"}</strong></div>
               <div><span>訂單金額</span><strong>{money(order.total)}</strong></div>
               <div><span>建立時間</span><strong>{new Date(order.created_at).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}</strong></div>

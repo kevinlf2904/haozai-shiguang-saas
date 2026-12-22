@@ -1,16 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { compressPhoto } from "@/lib/compress-photo";
 import { signOutMerchant } from "@/lib/merchant-sign-out";
 import "./products.css";
 import { StoreReviewNotice } from "../store-review-notice";
 
 type Membership = { tenant_id: string; role: "owner" | "manager" | "staff"; tenants: { id: string; name: string; slug: string } | null };
 type Category = { id: string; name: string; sort_order: number; is_active: boolean };
-type Product = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number; sold_out_today?: boolean };
-type Catalog = { memberships: Membership[]; categories: Category[]; products: Product[]; canManage: boolean; soldOutSupported?: boolean };
+type Product = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number; sold_out_today?: boolean; photo_url?: string | null };
+type Catalog = { memberships: Membership[]; categories: Category[]; products: Product[]; canManage: boolean; soldOutSupported?: boolean; photosSupported?: boolean };
 
 const money = (value: number) => new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(value);
 
@@ -22,6 +23,8 @@ export default function MerchantProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [soldOutSupported, setSoldOutSupported] = useState(false);
+  const [photosSupported, setPhotosSupported] = useState(false);
+  const [photoBusyId, setPhotoBusyId] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -61,6 +64,7 @@ export default function MerchantProductsPage() {
       setProducts(result.products || []);
       setCanManage(Boolean(result.canManage));
       setSoldOutSupported(Boolean(result.soldOutSupported));
+      setPhotosSupported(Boolean(result.photosSupported));
       setNewCategoryId(current => current || result.categories?.find(category => category.is_active)?.id || "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "載入商品資料時發生錯誤。");
@@ -121,6 +125,41 @@ export default function MerchantProductsPage() {
       product.sold_out_today ? `「${product.name}」已恢復，客人可以點了。` : `「${product.name}」已設為今日售完，明天會自動恢復。`);
   }
 
+  async function changePhoto(product: Product, request: () => Promise<Response>, success: string) {
+    setSaving(true); setPhotoBusyId(product.id); setError(""); setNotice("");
+    try {
+      const response = await request();
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error || "照片更新失敗，請稍後再試。");
+      setNotice(success);
+      await load(tenantId);
+    } catch (cause) {
+      setError(cause instanceof TypeError ? "連不上網路，請稍後再試。" : cause instanceof Error ? cause.message : "照片更新失敗，請稍後再試。");
+    } finally { setSaving(false); setPhotoBusyId(""); }
+  }
+
+  function uploadPhoto(event: ChangeEvent<HTMLInputElement>, product: Product) {
+    const file = event.target.files?.[0];
+    // Cleared so choosing the same file again still counts as a change.
+    event.target.value = "";
+    if (!file) return;
+    void changePhoto(product, async () => {
+      const form = new FormData();
+      form.set("tenantId", tenantId);
+      form.set("productId", product.id);
+      form.set("photo", await compressPhoto(file), "photo.jpg");
+      return fetch("/api/merchant/products/photo", { method: "POST", body: form });
+    }, `「${product.name}」的照片已更新。`);
+  }
+
+  function removePhoto(product: Product) {
+    if (!window.confirm(`確定要移除「${product.name}」的照片嗎？`)) return;
+    void changePhoto(product, () => fetch("/api/merchant/products/photo", {
+      method: "DELETE", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tenantId, productId: product.id }),
+    }), `「${product.name}」的照片已移除。`);
+  }
+
   async function toggleCategory(category: Category) {
     await save({ kind: "category", id: category.id, isActive: !category.is_active }, category.is_active ? "分類已停用。" : "分類已啟用。");
   }
@@ -133,7 +172,7 @@ export default function MerchantProductsPage() {
   return <main className="merchant-products-shell">
     <header className="merchant-products-header">
       <Link href="/" className="merchant-products-brand">好在有食光 <span>店家管理</span></Link>
-      <div><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/modifiers">規格與加購</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></div>
+      <div><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/stats">營業統計</Link><Link href="/merchant/modifiers">規格與加購</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></div>
     </header>
     <StoreReviewNotice />
     <section className="merchant-products-intro">
@@ -178,9 +217,11 @@ export default function MerchantProductsPage() {
               <label>商品描述<textarea rows={2} maxLength={500} value={editDescription} onChange={event => setEditDescription(event.target.value)} /></label>
               <div className="product-edit-actions"><button type="submit" disabled={saving}>儲存修改</button><button type="button" className="cancel-edit" onClick={() => setEditingId("")}>取消</button></div>
             </form> : <>
-              <div><strong>{product.name}</strong><span>{categories.find(category => category.id === product.category_id)?.name || "未分類"}</span>{product.description && <p>{product.description}</p>}</div>
+              <div className="product-card-main">{product.photo_url &&
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="product-photo" src={product.photo_url} alt={product.name + "的照片"} loading="lazy" />}<strong>{product.name}</strong><span>{categories.find(category => category.id === product.category_id)?.name || "未分類"}</span>{product.description && <p>{product.description}</p>}</div>
               <div className="merchant-product-price">{money(product.price)}<span className={!product.is_available ? "unavailable" : product.sold_out_today ? "sold-out-today" : "available"}>{!product.is_available ? "已停售" : product.sold_out_today ? "今日售完" : "販售中"}</span></div>
-              <div className="product-card-actions"><button className="edit-product" disabled={saving} onClick={() => beginEdit(product)}>編輯</button>{soldOutSupported && product.is_available && <button className={product.sold_out_today ? "clear-sold-out" : "mark-sold-out"} disabled={saving} onClick={() => void toggleSoldOut(product)}>{product.sold_out_today ? "取消售完" : "今日售完"}</button>}<button className={product.is_available ? "stop-selling" : "start-selling"} disabled={saving} onClick={() => void toggleAvailability(product)}>{product.is_available ? "設為停售" : "恢復販售"}</button></div>
+              <div className="product-card-actions"><button className="edit-product" disabled={saving} onClick={() => beginEdit(product)}>編輯</button>{photosSupported && <label className={saving ? "photo-upload disabled" : "photo-upload"}>{photoBusyId === product.id ? "處理中…" : product.photo_url ? "換照片" : "加照片"}<input type="file" accept="image/jpeg,image/png,image/webp" aria-label={(product.photo_url ? "更換" : "加入") + product.name + "的照片"} disabled={saving} onChange={event => uploadPhoto(event, product)} /></label>}{photosSupported && product.photo_url && <button className="photo-remove" disabled={saving} onClick={() => removePhoto(product)}>移除照片</button>}{soldOutSupported && product.is_available && <button className={product.sold_out_today ? "clear-sold-out" : "mark-sold-out"} disabled={saving} onClick={() => void toggleSoldOut(product)}>{product.sold_out_today ? "取消售完" : "今日售完"}</button>}<button className={product.is_available ? "stop-selling" : "start-selling"} disabled={saving} onClick={() => void toggleAvailability(product)}>{product.is_available ? "設為停售" : "恢復販售"}</button></div>
             </>}
           </article>)}</div> : <div className="products-empty">這個分類目前沒有商品。</div>}
         </section>

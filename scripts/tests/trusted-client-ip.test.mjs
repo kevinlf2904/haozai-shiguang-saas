@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  clientNetwork,
   getTrustedClientIp,
   getTrustedVercelClientIp,
   resolveTrustedClientIpHeader,
@@ -96,6 +97,21 @@ test("canonicalizes IPv6 addresses before hashing", () => {
     })),
     "2001:db8::1",
   );
+});
+
+test("groups IPv6 addresses by network and keeps IPv4 addresses apart", () => {
+  const networkOf = value => clientNetwork(getTrustedVercelClientIp(makeHeaders({ "x-vercel-forwarded-for": value })));
+  assert.equal(networkOf("203.0.113.8"), "203.0.113.8");
+  assert.equal(networkOf("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64");
+  assert.equal(networkOf("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+  assert.equal(networkOf("2001:db8:1:3::1"), "2001:db8:1:3::/64");
+  assert.equal(networkOf("2001:db8::1"), "2001:db8:0:0::/64");
+  assert.equal(networkOf("2001:db8:0:0:1::"), "2001:db8:0:0::/64");
+  assert.equal(networkOf("2001:db8::"), "2001:db8:0:0::/64");
+  assert.equal(networkOf("::1"), "0:0:0:0::/64");
+  // IPv4 carried in IPv6 notation is the same single address, not one shared network.
+  assert.equal(networkOf("::ffff:203.0.113.8"), "203.0.113.8");
+  assert.equal(networkOf("::ffff:203.0.113.9"), "203.0.113.9");
 });
 
 test("does not fall back to a client-supplied x-forwarded-for header", () => {

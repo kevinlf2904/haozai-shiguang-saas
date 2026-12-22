@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getTrustedClientIp } from "../../../lib/trusted-client-ip.mjs";
+import { clientNetwork, getTrustedClientIp } from "../../../lib/trusted-client-ip.mjs";
 import { normalizePhoneNumber } from "../../../lib/phone-normalization.mjs";
 import { deriveTrackingToken, hashTrackingToken, loadTrackingKeyRing } from "../../../lib/order-tracking-crypto.mjs";
 import { NOTIFY_DEADLINE_MS, notifyNewOrder, sendOpsAlert, settleWithin } from "../../../lib/push-notify.mjs";
+import { isPickupTimestamp } from "../../../lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 
@@ -22,6 +23,7 @@ type CheckoutBody = {
   fulfillment?: unknown;
   tableLabel?: unknown;
   note?: unknown;
+  pickupAt?: unknown;
   items?: unknown;
 };
 
@@ -74,6 +76,12 @@ export async function POST(request: NextRequest) {
   if (body.tableLabel !== undefined && typeof body.tableLabel !== "string") return json("桌號格式錯誤。", 400);
   if (body.note !== undefined && typeof body.note !== "string") return json("備註格式錯誤。", 400);
   if (typeof body.note === "string" && body.note.length > 500) return json("備註不可超過 500 字。", 400);
+  let pickupAt: string | null = null;
+  if (body.pickupAt !== undefined && body.pickupAt !== null) {
+    if (!isPickupTimestamp(body.pickupAt)) return json("取餐時間格式錯誤，請重新選擇。", 400);
+    // Dine-in orders have no pickup time.
+    if (body.fulfillment === "takeaway") pickupAt = body.pickupAt;
+  }
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 30) {
     return json("訂單至少需要一項餐點，最多 30 項。", 400);
   }
@@ -135,6 +143,8 @@ export async function POST(request: NextRequest) {
     fulfillment: body.fulfillment,
     tableLabel: body.fulfillment === "dine_in" ? (body.tableLabel as string).trim() : "",
     note: typeof body.note === "string" ? body.note.trim() : "",
+    // Left out for 盡快 so retries started before this field existed still match.
+    ...(pickupAt ? { pickupAt } : {}),
     items,
   }))).then(buffer => Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, "0")).join(""));
 
@@ -147,7 +157,7 @@ export async function POST(request: NextRequest) {
   }
 
   const [ipHash, phoneHash] = await Promise.all([
-    keyedHash("ip:" + clientIp, serviceRoleKey),
+    keyedHash("ip:" + clientNetwork(clientIp), serviceRoleKey),
     keyedHash("phone:" + normalizedPhone, serviceRoleKey),
   ]);
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
@@ -169,16 +179,20 @@ export async function POST(request: NextRequest) {
     p_client_ip_hash: ipHash,
     p_phone_hash: phoneHash,
     p_request_hash: requestFingerprint,
+    // Sent only when chosen, so checkout also works before the pickup-time migration.
+    ...(pickupAt ? { p_requested_pickup_at: pickupAt } : {}),
   });
 
   if (error) {
     if (error.message.includes("store_unavailable")) return json("這間店目前暫停接單。", 404);
     if (error.message.includes("store_closed")) return json("目前不在店家營業時間或為公休日，暫時無法送出訂單。", 409);
+    if (error.message.includes("pickup_time_unavailable")) return json("這個取餐時間已經來不及或店家不提供，請重新選擇取餐時間。", 409);
+    if (pickupAt && error.code === "PGRST202") return json("目前無法指定取餐時間，請改選「盡快」。", 409);
     if (error.message.includes("item_sold_out")) return json("購物車裡有餐點今天已售完，請移除後再送出。", 409);
     if (error.message.includes("item_unavailable_or_invalid")) return json("部分餐點已停售或資料有變動，請重新整理菜單。", 409);
     if (error.message.includes("modifier_selection_invalid")) return json("商品規格已變更或選擇不完整，請重新選擇規格。", 409);
     if (error.message.includes("order_rate_limited")) return json("送單次數過於頻繁，請 10 分鐘後再試。", 429);
-    if (error.message.includes("order_ip_rate_limited")) return json("目前連線送單過於頻繁，請 10 分鐘後再試。", 429);
+    if (error.message.includes("order_ip_rate_limited")) return json("這個網路目前送出的訂單較多，請 10 分鐘後再試。如果正在用 Wi-Fi，可以改用手機行動網路再送一次，或直接向店員點餐。", 429);
     if (error.message.includes("order_total_exceeds_limit")) return json("訂單金額超過系統允許上限，請聯絡店家。", 400);
     if (error.message.includes("idempotency_key_payload_mismatch")) return json("這筆送單識別碼已用於不同訂單內容，請重新整理購物車後再送出。", 409);
     if (error.code === "22023") return json("訂單資料不完整或格式有誤，請重新確認。", 400);

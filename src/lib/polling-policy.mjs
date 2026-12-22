@@ -1,6 +1,7 @@
 export const STOREFRONT_POLL_INTERVAL_MS = 90_000;
 export const ORDER_TRACKING_POLL_INTERVAL_MS = 20_000;
 export const MERCHANT_ORDERS_POLL_INTERVAL_MS = 30_000;
+export const MERCHANT_STATS_POLL_INTERVAL_MS = 120_000;
 
 export const ACTIVE_ORDER_STATUSES = Object.freeze([
   "pending",
