@@ -11,6 +11,7 @@ import {
   sliceActiveOrderWindow,
   TERMINAL_ORDER_STATUSES,
 } from "@/lib/polling-policy.mjs";
+import { isPickupColumnUnavailable } from "@/lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 
@@ -24,8 +25,17 @@ const transitions: Record<OrderStatus, OrderStatus[]> = {
   completed: [],
   cancelled: [],
 };
-const ORDER_SELECT =
+const BASE_ORDER_SELECT =
   "id,order_number,customer_name,customer_phone,fulfillment,table_label,note,status,payment_status,total,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))";
+const ORDER_SELECT = "requested_pickup_at,due_at," + BASE_ORDER_SELECT;
+type OrderRow = { id: string; status: string; created_at: string };
+type OrdersResult = { data: OrderRow[] | null; error: { code?: string; message: string } | null };
+
+// Code can deploy before the pickup-time migration; orders must stay readable then.
+async function readOrders(query: (columns: string) => PromiseLike<OrdersResult>): Promise<OrdersResult> {
+  const result = await query(ORDER_SELECT);
+  return result.error && isPickupColumnUnavailable(result.error) ? query(BASE_ORDER_SELECT) : result;
+}
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status });
 
 async function authenticatedClient() {
@@ -48,19 +58,21 @@ export async function GET(request: NextRequest) {
   if (scope === "active") {
     const cutoffIso = buildActiveOrdersCutoffIso();
     const [activeResult, recentTerminalResult] = await Promise.all([
-      supabase
+      readOrders(columns => supabase
         .from("orders")
-        .select(ORDER_SELECT)
+        .select(columns)
         .in("status", [...ACTIVE_ORDER_STATUSES])
         .order("created_at", { ascending: false })
-        .limit(ACTIVE_ORDERS_SAFETY_LIMIT + 1),
-      supabase
+        .limit(ACTIVE_ORDERS_SAFETY_LIMIT + 1)
+        .returns<OrderRow[]>()),
+      readOrders(columns => supabase
         .from("orders")
-        .select(ORDER_SELECT)
+        .select(columns)
         .in("status", [...TERMINAL_ORDER_STATUSES])
         .gte("created_at", cutoffIso)
         .order("created_at", { ascending: false })
-        .limit(RECENT_TERMINAL_ORDERS_LIMIT),
+        .limit(RECENT_TERMINAL_ORDERS_LIMIT)
+        .returns<OrderRow[]>()),
     ]);
 
     if (activeResult.error || recentTerminalResult.error) {
@@ -83,11 +95,12 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const { data, error: queryError } = await supabase
+  const { data, error: queryError } = await readOrders(columns => supabase
     .from("orders")
-    .select(ORDER_SELECT)
+    .select(columns)
     .order("created_at", { ascending: false })
-    .limit(ALL_ORDERS_LIMIT);
+    .limit(ALL_ORDERS_LIMIT)
+    .returns<OrderRow[]>());
   if (queryError) return error("無法讀取訂單，請確認帳號已加入店家並具備訂單讀取權限。", 403);
   return NextResponse.json(
     {

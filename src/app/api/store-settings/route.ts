@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { isMissingColumnError, TENANT_INTRO_DEFAULTS } from "@/lib/tenant-intro-columns";
 import { compareModifierAssignments } from "@/lib/storefront-display.mjs";
 import { isSoldOutColumnUnavailable, isSoldOutToday } from "@/lib/store-hours.mjs";
+import { isPickupColumnUnavailable } from "@/lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 
@@ -36,9 +37,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "找不到這間店。" }, { status: 404 });
   }
 
+  const tenantId = tenant.id;
+  const readSettings = async () => {
+    const baseColumns = "is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates";
+    const query = (columns: string) => supabase.from("store_settings").select(columns)
+      .eq("tenant_id", tenantId).maybeSingle();
+    const result = await query(baseColumns + ",pickup_interval_minutes");
+    // Code can deploy before the pickup-time migration; customers then only see 盡快.
+    return result.error && isPickupColumnUnavailable(result.error) ? query(baseColumns) : result;
+  };
   const [{ data: settings, error: settingsError }, { data: categories, error: categoriesError }] = await Promise.all([
-    supabase.from("store_settings").select("is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates")
-      .eq("tenant_id", tenant.id).maybeSingle(),
+    readSettings(),
     supabase.from("categories").select("id,name,sort_order,is_active")
       .eq("tenant_id", tenant.id).eq("is_active", true).order("sort_order").order("name"),
   ]);

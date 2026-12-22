@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { hashTrackingToken, loadTrackingKeyRing } from "../../../../lib/order-tracking-crypto.mjs";
+import { isPickupColumnUnavailable } from "../../../../lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,11 +43,14 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ to
   }
   if (!access) return fail();
 
-  const { data: order, error: orderError } = await supabase
-    .from("orders")
-    .select("id,order_number,status,payment_status,total,fulfillment,table_label,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))")
-    .eq("id", access.order_id)
-    .maybeSingle();
+  const orderId = access.order_id;
+  const readOrder = (columns: string) => supabase.from("orders").select(columns).eq("id", orderId).maybeSingle();
+  const baseColumns = "id,order_number,status,payment_status,total,fulfillment,table_label,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))";
+  let { data: order, error: orderError } = await readOrder("requested_pickup_at," + baseColumns);
+  // Code can deploy before the pickup-time migration; tracking links must keep working.
+  if (orderError && isPickupColumnUnavailable(orderError)) {
+    ({ data: order, error: orderError } = await readOrder(baseColumns));
+  }
 
   if (orderError || !order) return fail();
 

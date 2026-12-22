@@ -1,0 +1,96 @@
+// Pickup-time rules, shared by the storefront and the merchant order screen.
+// create_public_order enforces the same rules in the database
+// (private.is_pickup_time_allowed); keep the two in step.
+//
+// - Same day only, on a fixed grid (store_settings.pickup_interval_minutes).
+// - Never earlier than now + preparation time, nor than the moment the kitchen
+//   can finish its first order after opening (slot open + preparation time).
+// - Inside a business slot and before that slot closes.
+
+import { STORE_TIME_ZONE, taipeiParts } from "./store-hours.mjs";
+
+const MINUTE_MS = 60_000;
+const DAY_MINUTES = 24 * 60;
+
+/**
+ * A customer picks a time and then fills in the rest of the form, so a time
+ * that was offered stays valid for a few minutes after it leaves the list.
+ */
+export const PICKUP_GRACE_MINUTES = 5;
+
+const timeFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: STORE_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+/** "17:30" in Taipei time, or "" when the value is not a date. */
+export function formatPickupTime(value) {
+  const at = value ? new Date(value) : null;
+  return at && !Number.isNaN(at.getTime()) ? timeFormatter.format(at) : "";
+}
+
+const toMinutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+const pad = value => String(value).padStart(2, "0");
+
+// Every pickup time of today that respects the grid, business hours and
+// opening + preparation time, whether or not it has already passed.
+function todaysPickupTimes(settings, now) {
+  const interval = settings?.pickup_interval_minutes;
+  if (!interval) return [];
+  const { date, day } = taipeiParts(now);
+  if ((settings.closed_dates || []).includes(date)) return [];
+  const hours = settings.weekly_hours || {};
+  const slots = Object.keys(hours).length
+    ? (hours[day] || []).map(slot => ({ open: toMinutes(slot.open), close: toMinutes(slot.close) }))
+    : [{ open: 0, close: DAY_MINUTES }];
+  const times = [];
+  for (let minute = 0; minute < DAY_MINUTES; minute += interval) {
+    if (!slots.some(slot => minute >= slot.open + settings.prep_time_minutes && minute < slot.close)) continue;
+    const label = pad(Math.floor(minute / 60)) + ":" + pad(minute % 60);
+    times.push({ value: date + "T" + label + ":00+08:00", label });
+  }
+  return times;
+}
+
+const isReachable = (value, settings, now, graceMinutes) =>
+  Date.parse(value) >= now.getTime() + (settings.prep_time_minutes - graceMinutes) * MINUTE_MS;
+
+/** Pickup times a customer can choose right now. Empty when the store has none. */
+export function pickupTimeOptions(settings, now = new Date()) {
+  return todaysPickupTimes(settings, now).filter(option => isReachable(option.value, settings, now, 0));
+}
+
+/** True while an already chosen time can still be submitted (includes the grace period). */
+export function isPickupTimeAllowed(settings, value, now = new Date()) {
+  return todaysPickupTimes(settings, now).some(option => option.value === value)
+    && isReachable(value, settings, now, PICKUP_GRACE_MINUTES);
+}
+
+const cookingRank = { pending: 0, accepted: 0, preparing: 0, ready: 1 };
+
+/**
+ * Kitchen order: dishes still to be cooked first, earliest due first; then food
+ * waiting to be collected; then finished orders, newest first. Orders created
+ * before due_at existed fall back to the time they were placed.
+ */
+export function sortOrdersByDueTime(orders) {
+  const rank = order => cookingRank[order.status] ?? 2;
+  const due = order => Date.parse(order.due_at || order.created_at) || 0;
+  return [...orders].sort((a, b) => {
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    if (rank(a) === 2) return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
+    return due(a) - due(b) || a.order_number - b.order_number;
+  });
+}
+
+/**
+ * True when the pickup-time columns cannot be read: the migration has not been
+ * applied yet (Netlify can deploy main before it is). Callers then fall back to
+ * the old column list, so menus, orders and tracking keep working.
+ */
+export function isPickupColumnUnavailable(error) {
+  if (!error) return false;
+  const unavailable = error.code === "42703" || error.code === "PGRST204" ||
+    /requested_pickup_at|due_at|pickup_interval_minutes/i.test(error.message || "");
+  if (unavailable) console.warn("pickup_time_column_unavailable", JSON.stringify({ code: error.code || null }));
+  return unavailable;
+}
