@@ -15,6 +15,8 @@ export default function AnnouncementCard({ tenantId, saved, onSaved }: {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const shown = currentAnnouncement(saved);
+  const unsaved = text.trim() !== (saved.announcement || "")
+    || Boolean(saved.announcement) && todayOnly !== Boolean(saved.announcement_until);
 
   async function save(announcement: string) {
     setBusy(true); setError(""); setNotice("");
@@ -47,7 +49,8 @@ export default function AnnouncementCard({ tenantId, saved, onSaved }: {
       <button type="button" disabled={busy || !text.trim()} onClick={() => void save(text)}>{busy ? "儲存中…" : "更新公告"}</button>
       {saved.announcement && <button type="button" className="is-quiet" disabled={busy} onClick={() => void save("")}>移除公告</button>}
     </div>
-    {text.trim() !== (saved.announcement || "") && <p className="announcement-unsaved">還沒更新：公告要按「更新公告」才會換，不會跟著下面的營業設定一起儲存。</p>}
+    {unsaved && <p className="announcement-unsaved">{text.trim() ? "還沒更新：公告要按「更新公告」才會換，不會跟著下面的營業設定一起儲存。"
+      : "還沒移除：要拿掉公告請按「移除公告」。"}</p>}
     {error && <p className="settings-error" role="alert">{error}</p>}
     {notice && <p className="settings-notice" role="status">{notice}</p>}
   </section>;

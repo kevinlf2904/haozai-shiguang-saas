@@ -90,7 +90,7 @@ test("客人在接單前自己取消，接單頁看得出來；接單或收款�
 
   // The kitchen's screen is still from before: accepting is refused, and it catches up.
   await cardOf(order.order_number).getByRole("button", { name: "接受訂單" }).click();
-  await expect(kitchen.locator(".merchant-orders-error")).toContainText("客人已經取消這筆訂單");
+  await expect(kitchen.locator(".merchant-orders-error")).toContainText(`訂單 #${order.order_number}：客人已經取消這筆訂單`);
   await expect(cardOf(order.order_number).locator(".order-status")).toHaveText("客人取消");
   await expect(cardOf(order.order_number).getByRole("button", { name: "接受訂單" })).toHaveCount(0);
   const banner = kitchen.locator(".new-order-banner.is-cancelled");
@@ -178,6 +178,10 @@ test("店家公告：只顯示今天的隔天自動消失，可以一直顯示�
   expect((await admin.from("store_settings").select("announcement_until").eq("tenant_id", tenantId).single()).data).toEqual({ announcement_until: null });
 
   expect((await page.request.patch("/api/merchant/settings", { data: { tenantId, announcement: "字".repeat(61), announcementTodayOnly: true } })).status()).toBe(400);
+  await card.getByLabel("公告顯示多久").selectOption("today");
+  await expect(card).toContainText("還沒更新");
+  await card.getByLabel("公告內容").fill("");
+  await expect(card).toContainText("還沒移除");
   await card.getByRole("button", { name: "移除公告" }).click();
   await expect(card).toContainText("目前沒有公告");
   await openMenu();

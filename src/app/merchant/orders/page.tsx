@@ -269,7 +269,7 @@ export default function MerchantOrdersPage() {
       }
       await loadOrders();
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : fallbackError);
+      setActionError(`訂單 #${order.order_number}：${cause instanceof Error ? cause.message : fallbackError}`);
     } finally {
       setBusyId("");
     }
@@ -347,7 +347,7 @@ export default function MerchantOrdersPage() {
     </nav>
     {activeOrdersTruncated && <p className="merchant-orders-error" role="alert">目前進行中訂單已超過 {activeOrdersLimit} 筆安全上限，畫面僅顯示最新 {activeOrdersLimit} 筆進行中訂單；請優先消化既有訂單或聯繫系統管理員。</p>}
     {error && <p className="merchant-orders-error" role="alert">{error}</p>}
-    {actionError && <p className="merchant-orders-error" role="alert">{actionError}</p>}
+    {actionError && <p className="merchant-orders-error" role="alert">{actionError} <button type="button" onClick={() => setActionError("")}>知道了</button></p>}
     {notice && <p className="merchant-orders-notice" role="status">{notice}</p>}
     {loading ? <div className="orders-empty">正在載入訂單…</div> : visibleOrders.length === 0 ?
       <div className="orders-empty"><strong>目前沒有符合條件的訂單</strong><span>新訂單送達後會顯示在這裡。</span></div> :
