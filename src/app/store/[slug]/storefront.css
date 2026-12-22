@@ -11,7 +11,7 @@
 .cart-line-main small{font-size:10px;color:#7e897c;line-height:1.5;max-width:190px}
 .cart-line-main .cart-invalid{color:#a23c32}
 .cart-line-main{min-width:0;flex:1}
-.checkout-consent{font-size:10px;line-height:1.6;color:#7c857b;margin:10px 0 0}.checkout-consent a{color:#194b3d;font-weight:700}
+.checkout-consent{font-size:12px;line-height:1.6;color:#5a665c;margin:0 0 10px}.checkout-consent a{color:#194b3d;font-weight:700}
 .menu-card.is-sold-out{opacity:.62}.menu-card.is-sold-out .dish-art{filter:grayscale(1)}.sold-out-badge{position:absolute;right:12px;bottom:10px;border-radius:3px;background:#f3e3df;color:#a23c32;font-weight:800;padding:6px 11px;font-size:12px}.quantity-control button:disabled{opacity:.4;cursor:not-allowed}
 .field-label select{width:100%;border:1px solid #e6e7df;border-radius:4px;padding:10px;font:inherit;font-size:12px;color:#26342d;background:#fff}.field-label select:focus{outline:2px solid #b7c9b9;border-color:#194b3d}.field-label select[aria-invalid=true]{border-color:#a23c32}.field-label .cart-invalid{color:#a23c32}.checkout-result .checkout-pickup{margin:0;font-size:13px;font-weight:800}
 .checkout-retry{margin:8px 0 0;padding:10px;border-radius:5px;background:#fdf3dc;color:#8a5a12;font-size:12px;line-height:1.6}
