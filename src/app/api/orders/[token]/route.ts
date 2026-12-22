@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { hashTrackingToken, loadTrackingKeyRing } from "../../../../lib/order-tracking-crypto.mjs";
+import { selectWithPickupColumns } from "../../../../lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,11 +43,12 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ to
   }
   if (!access) return fail();
 
-  const { data: order, error: orderError } = await supabase
-    .from("orders")
-    .select("id,order_number,status,payment_status,total,fulfillment,table_label,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))")
-    .eq("id", access.order_id)
-    .maybeSingle();
+  const orderId = access.order_id;
+  const { data: order, error: orderError } = await selectWithPickupColumns(
+    columns => supabase.from("orders").select(columns).eq("id", orderId).maybeSingle(),
+    "requested_pickup_at,due_at",
+    "id,order_number,status,payment_status,total,fulfillment,table_label,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))",
+  );
 
   if (orderError || !order) return fail();
 

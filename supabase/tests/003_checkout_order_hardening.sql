@@ -15,15 +15,15 @@ begin
   if v_tenant is null then raise exception 'pilot_tenant_missing'; end if;
 
   if has_function_privilege('anon',
-    'public.create_public_order(text,text,text,public.fulfillment_type,text,text,jsonb,uuid,text,text,text)', 'EXECUTE') then
+    'public.create_public_order(text,text,text,public.fulfillment_type,text,text,jsonb,uuid,text,text,text,timestamptz)', 'EXECUTE') then
     raise exception 'anon_must_not_execute_checkout_rpc';
   end if;
   if has_function_privilege('authenticated',
-    'public.create_public_order(text,text,text,public.fulfillment_type,text,text,jsonb,uuid,text,text,text)', 'EXECUTE') then
+    'public.create_public_order(text,text,text,public.fulfillment_type,text,text,jsonb,uuid,text,text,text,timestamptz)', 'EXECUTE') then
     raise exception 'authenticated_must_not_execute_checkout_rpc';
   end if;
   if not has_function_privilege('service_role',
-    'public.create_public_order(text,text,text,public.fulfillment_type,text,text,jsonb,uuid,text,text,text)', 'EXECUTE') then
+    'public.create_public_order(text,text,text,public.fulfillment_type,text,text,jsonb,uuid,text,text,text,timestamptz)', 'EXECUTE') then
     raise exception 'service_role_must_execute_checkout_rpc';
   end if;
 

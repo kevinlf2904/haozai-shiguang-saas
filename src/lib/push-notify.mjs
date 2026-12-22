@@ -1,4 +1,5 @@
 import webpush from "web-push";
+import { formatPickupTime } from "./pickup-time.mjs";
 
 /**
  * Server-side Web Push helpers shared by the Next.js routes and the Netlify
@@ -157,9 +158,10 @@ export async function notifyNewOrder({ supabase, tenantSlug, order, env = proces
       .select("id,endpoint,p256dh,auth_secret,failure_count").in("user_id", userIds);
 
     const total = Number(order.total || 0);
+    const pickupTime = formatPickupTime(order.requested_pickup_at);
     return await sendPushToSubscriptions(supabase, subscriptions || [], {
       title: `${tenant.name}｜新訂單 #${order.order_number}`,
-      body: `金額 ${total} 元，請到接單頁確認。`,
+      body: `金額 ${total} 元，${pickupTime ? `${pickupTime} 取餐，` : ""}請到接單頁確認。`,
       url: "/merchant/orders",
       tag: `order-${order.id}`,
     }, env, sender);
