@@ -16,8 +16,9 @@ const fail = (message: string, status: number) => NextResponse.json({ error: mes
 
 /**
  * Every order of the day, read in pages and de-duplicated by id. The exact count
- * decides when the read is complete, so a lower server-side row limit or a
- * shifted page can never silently change the totals.
+ * decides when the read is complete, so a lower server-side row limit or an
+ * order added between pages cannot silently change the totals. (Orders are
+ * never deleted by the app; a manual delete mid-read is not detected.)
  */
 async function readDay(
   supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>,

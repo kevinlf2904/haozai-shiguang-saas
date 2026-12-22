@@ -86,7 +86,9 @@ export function summarizeDailyOrders(orders = []) {
   }
 
   // A dish deleted and re-created the same day leaves lines without a product;
-  // fold them into the live dish when the name points to exactly one.
+  // fold them into the live dish when the name points to exactly one. The order
+  // line does not keep the category, so a deleted dish with a namesake in another
+  // category is folded too; the sales total is not affected.
   for (const orphan of Array.from(dishes.values()).filter(dish => dish.key.startsWith("name:"))) {
     const matches = Array.from(dishes.values()).filter(dish => dish !== orphan && dish.name === orphan.name);
     if (matches.length !== 1) continue;

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { isValidStatsDate, shiftStatsDate, type DailySummary } from "@/lib/daily-stats.mjs";
 import { signOutMerchant } from "@/lib/merchant-sign-out";
 import { MERCHANT_STATS_POLL_INTERVAL_MS, shouldPollDocument } from "@/lib/polling-policy.mjs";
+import { taipeiDateString } from "@/lib/store-hours.mjs";
 import "./stats.css";
 
 type Membership = { tenant_id: string; role: string; tenants: { id: string; name: string; slug: string } | null };
@@ -18,6 +19,23 @@ function money(value: number) {
 
 function dayLabel(date: string) {
   return new Date(date + "T00:00:00Z").toLocaleDateString("zh-TW", { timeZone: "UTC", month: "long", day: "numeric", weekday: "long" });
+}
+
+/** Reads JSON from our API; network failures and non-JSON error pages get a readable message. */
+async function fetchJson<T>(url: string) {
+  const response = await fetch(url, { cache: "no-store" })
+    .catch(() => { throw new Error("連不上網路，請確認連線後再試一次。"); });
+  const result = await response.json().catch(() => ({})) as T & { error?: string };
+  return { response, result };
+}
+
+/** "14:05", or "12月21日 23:58" when the numbers were loaded on an earlier day. */
+function updatedLabel(loadedAt: Date) {
+  const sameDay = taipeiDateString(loadedAt) === taipeiDateString();
+  return loadedAt.toLocaleString("zh-TW", {
+    timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hour12: false,
+    ...(sameDay ? {} : { month: "long", day: "numeric" } as const),
+  });
 }
 
 export default function MerchantStatsPage() {
@@ -37,28 +55,25 @@ export default function MerchantStatsPage() {
   const membership = memberships.find(item => item.tenant_id === tenantId);
   const canView = membership?.role === "owner" || membership?.role === "manager";
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await fetch("/api/merchant/stats", { cache: "no-store" });
-        if (response.status === 401) { router.replace("/merchant/login"); return; }
-        const result = await response.json() as { memberships?: Membership[]; error?: string };
-        if (!response.ok) throw new Error(result.error || "無法讀取店家資料。");
-        if (cancelled) return;
-        const items = result.memberships || [];
-        const first = items.find(item => item.role === "owner" || item.role === "manager") || items[0];
-        setMemberships(items);
-        setTenantId(first?.tenant_id || "");
-        if (!first) setLoading(false);
-      } catch (cause) {
-        if (cancelled) return;
-        setError(cause instanceof Error ? cause.message : "無法讀取店家資料。");
-        setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
+  const loadStores = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const { response, result } = await fetchJson<{ memberships?: Membership[] }>("/api/merchant/stats");
+      if (response.status === 401) { router.replace("/merchant/login"); return; }
+      if (!response.ok) throw new Error(result.error || "無法讀取店家資料，請稍後再試。");
+      const items = result.memberships || [];
+      const first = items.find(item => item.role === "owner" || item.role === "manager") || items[0];
+      setMemberships(items);
+      setTenantId(first?.tenant_id || "");
+      if (!first) setLoading(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "無法讀取店家資料，請稍後再試。");
+      setLoading(false);
+    }
   }, [router]);
+
+  useEffect(() => { void loadStores(); }, [loadStores]);
 
   const load = useCallback(async () => {
     // Only the newest request may update the page when days or stores are switched quickly.
@@ -70,19 +85,17 @@ export default function MerchantStatsPage() {
     try {
       const query = new URLSearchParams({ tenantId });
       if (date) query.set("date", date);
-      const response = await fetch("/api/merchant/stats?" + query.toString(), { cache: "no-store" })
-        .catch(() => { throw new Error("連不上網路，請確認連線後再重新整理。"); });
+      const { response, result } = await fetchJson<Partial<Stats>>("/api/merchant/stats?" + query.toString());
       if (response.status === 401) { router.replace("/merchant/login"); return; }
-      const result = await response.json() as Partial<Stats> & { error?: string };
       if (requestId !== latestRequest.current) return;
-      if (!response.ok || !result.summary || !result.date || !result.today) throw new Error(result.error || "無法讀取營業統計。");
+      if (!response.ok || !result.summary || !result.date || !result.today) throw new Error(result.error || "無法讀取營業統計，請稍後再試。");
       setStats({ date: result.date, today: result.today, summary: result.summary, loadedAt: new Date() });
       setToday(result.today);
     } catch (cause) {
       if (requestId !== latestRequest.current) return;
       // A failed refresh keeps the last numbers with their update time; a new
       // day or store has already been cleared below.
-      setError(cause instanceof Error ? cause.message : "無法讀取營業統計。");
+      setError(cause instanceof Error ? cause.message : "無法讀取營業統計，請稍後再試。");
     } finally {
       if (requestId === latestRequest.current) setLoading(false);
     }
@@ -110,7 +123,8 @@ export default function MerchantStatsPage() {
 
   function chooseDate(next: string) {
     setDateDraft(null);
-    setDate(next === today ? "" : next);
+    // Compare with the clock, not the last response: that may be from before midnight.
+    setDate(next >= taipeiDateString() ? "" : next);
   }
 
   // Typing a year passes through values like 0002-12-22; wait for a usable date.
@@ -144,7 +158,7 @@ export default function MerchantStatsPage() {
     </section>}
     {error && <p className="stats-error" role="alert">{error}</p>}
     {summary && stats ? <>
-      <h2 className="stats-day">{stats.date === stats.today ? "今天 · " : ""}{dayLabel(stats.date)}<small>更新於 {stats.loadedAt.toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hour12: false })}</small></h2>
+      <h2 className="stats-day">{stats.date === stats.today && stats.date === taipeiDateString() ? "今天 · " : ""}{dayLabel(stats.date)}<small>更新於 {updatedLabel(stats.loadedAt)}</small></h2>
       <section className="stats-cards" aria-label="當日營業數字">
         <div className="stats-card"><span>訂單數</span><strong data-testid="stats-order-count">{summary.orderCount} 筆</strong></div>
         <div className="stats-card is-main"><span>營業額</span><strong data-testid="stats-revenue">{money(summary.revenue)}</strong></div>
@@ -163,7 +177,7 @@ export default function MerchantStatsPage() {
       </section>
       <p className="stats-footnote">以顧客下單的日期計算（台灣時間 0 點到 24 點）。營業額包含已接單、製作中、可取餐與已完成的訂單，不論是否已付款；菜色金額含加購。已收款依訂單管理的「標記已付款」計算，僅供店內對帳。</p>
     </> : loading ? <div className="stats-empty">正在載入…</div>
-      : error ? null
+      : error ? (!tenantId && <button type="button" className="stats-retry" onClick={() => void loadStores()}>重試</button>)
         : !tenantId ? <div className="stats-empty">目前帳號尚未加入任何店家。</div>
           : !canView ? <div className="stats-empty">只有店家負責人及管理者可以查看營業統計。</div> : null}
   </main>;
