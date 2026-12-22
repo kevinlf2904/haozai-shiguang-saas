@@ -61,8 +61,8 @@ export default function MerchantStatsPage() {
     try {
       const { response, result } = await fetchJson<{ memberships?: Membership[] }>("/api/merchant/stats");
       if (response.status === 401) { router.replace("/merchant/login"); return; }
-      if (!response.ok) throw new Error(result.error || "無法讀取店家資料，請稍後再試。");
-      const items = result.memberships || [];
+      if (!response.ok || !result.memberships) throw new Error(result.error || "無法讀取店家資料，請稍後再試。");
+      const items = result.memberships;
       const first = items.find(item => item.role === "owner" || item.role === "manager") || items[0];
       setMemberships(items);
       setTenantId(first?.tenant_id || "");
@@ -123,8 +123,10 @@ export default function MerchantStatsPage() {
 
   function chooseDate(next: string) {
     setDateDraft(null);
-    // Compare with the clock, not the last response: that may be from before midnight.
-    setDate(next >= taipeiDateString() ? "" : next);
+    // The last response may be from before midnight and a device clock may be
+    // behind, so "today" is whichever is later.
+    const clock = taipeiDateString();
+    setDate(next >= (today > clock ? today : clock) ? "" : next);
   }
 
   // Typing a year passes through values like 0002-12-22; wait for a usable date.
