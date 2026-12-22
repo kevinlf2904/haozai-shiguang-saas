@@ -7,6 +7,7 @@ import { isValidStatsDate, shiftStatsDate, type DailySummary } from "@/lib/daily
 import { signOutMerchant } from "@/lib/merchant-sign-out";
 import { MERCHANT_STATS_POLL_INTERVAL_MS, shouldPollDocument } from "@/lib/polling-policy.mjs";
 import { taipeiDateString } from "@/lib/store-hours.mjs";
+import StatsDownload from "./stats-download";
 import "./stats.css";
 
 type Membership = { tenant_id: string; role: string; tenants: { id: string; name: string; slug: string } | null };
@@ -183,5 +184,6 @@ export default function MerchantStatsPage() {
       : error ? (!tenantId && <button type="button" className="stats-retry" onClick={() => void loadStores()}>重試</button>)
         : !tenantId ? <div className="stats-empty">目前帳號尚未加入任何店家。</div>
           : !canView ? <div className="stats-empty">只有店家負責人及管理者可以查看營業統計。</div> : null}
+    {canView && today && <StatsDownload key={tenantId} tenantId={tenantId} today={today} />}
   </main>;
 }

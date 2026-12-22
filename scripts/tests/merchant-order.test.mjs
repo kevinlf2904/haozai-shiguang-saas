@@ -31,6 +31,11 @@ test("optional details are trimmed, and a table only belongs to a dine-in order"
   assert.equal(parseMerchantOrder({ ...base, ...details }, now).value.tableLabel, "");
 });
 
+test("each dish may carry a note", () => {
+  const items = [{ ...base.items[0], note: " 不要蔥 " }, { ...base.items[0], note: "" }];
+  assert.deepEqual(parseMerchantOrder({ ...base, items }, now).value.items.map(item => item.note), ["不要蔥", undefined]);
+});
+
 test("bad input is refused with a message", () => {
   const item = base.items[0];
   for (const change of [
@@ -38,6 +43,7 @@ test("bad input is refused with a message", () => {
     { customerName: "a".repeat(61) }, { customerName: 5 }, { customerPhone: "123" }, { customerPhone: "王小姐" }, { tableLabel: "a".repeat(21) },
     { note: "a".repeat(501) }, { pickupTime: "25:00" }, { pickupTime: 5 }, { items: [] }, { items: Array(31).fill(item) },
     { items: [{ ...item, quantity: 0 }] }, { items: [{ ...item, quantity: 100 }] }, { items: [{ ...item, productId: "x" }] }, { items: [null] },
+    { items: [{ ...item, note: "a".repeat(101) }] }, { items: [{ ...item, note: 5 }] },
     { items: [{ ...item, selections: [{ groupId: id(3), optionIds: ["x"] }] }] },
   ]) {
     const result = parseMerchantOrder({ ...base, ...change }, now);

@@ -1,6 +1,7 @@
 // Checks an order keyed in by the store (店內加單) before it goes to
 // create_merchant_order, which checks everything again and sets the prices.
 
+import { cleanItemNote } from "./item-notes.mjs";
 import { normalizePhoneNumber } from "./phone-normalization.mjs";
 import { taipeiDateString } from "./store-hours.mjs";
 
@@ -21,9 +22,12 @@ function parseItems(raw) {
     if (!Array.isArray(selections) || selections.length > 20) return null;
     if (selections.some(selection => !selection || !isUuid(selection.groupId) || !Array.isArray(selection.optionIds)
       || selection.optionIds.length > 20 || !selection.optionIds.every(isUuid))) return null;
+    const note = cleanItemNote(line.note);
+    if (note === null) return null;
     items.push({
       product_id: line.productId, quantity: line.quantity,
       selections: selections.map(selection => ({ group_id: selection.groupId, option_ids: selection.optionIds })),
+      ...(note ? { note } : {}),
     });
   }
   return items;
@@ -52,7 +56,7 @@ export function parseMerchantOrder(body, now = new Date()) {
   const pickupTime = optionalText(body.pickupTime);
   if (pickupTime === null || (pickupTime !== "" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(pickupTime))) return { error: "取餐時間格式錯誤。" };
   const items = parseItems(body.items);
-  if (!items) return { error: "訂單需要 1 至 30 項餐點，每項最多 99 份。" };
+  if (!items) return { error: "訂單需要 1 至 30 項餐點，每項最多 99 份，單品備註最多 100 個字。" };
 
   return {
     value: {

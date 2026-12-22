@@ -1,62 +1,25 @@
-import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import { hashTrackingToken, loadTrackingKeyRing } from "../../../../lib/order-tracking-crypto.mjs";
-import { selectWithPickupColumns } from "../../../../lib/pickup-time.mjs";
+import { NextRequest } from "next/server";
+import { selectWithItemNotes } from "@/lib/item-notes.mjs";
+import { selectWithPickupColumns } from "@/lib/pickup-time.mjs";
+import { findTrackedOrder, orderNotFound, trackingJson } from "@/lib/tracked-order";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const fail = () => NextResponse.json(
-  { error: "找不到訂單，或查詢連結已失效。" },
-  { status: 404, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } },
-);
+const ORDER_SELECT = "id,order_number,status,payment_status,total,fulfillment,table_label,created_at,"
+  + "tenants!orders_tenant_id_fkey(name,slug),"
+  + "order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))";
 
 export async function GET(_request: NextRequest, context: { params: Promise<{ token: string }> }) {
-  const { token } = await context.params;
-  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return fail();
+  const found = await findTrackedOrder((await context.params).token);
+  if (found.response) return found.response;
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const trackingKeyRing = loadTrackingKeyRing();
-  if (!url || !secret || !trackingKeyRing) {
-    return NextResponse.json(
-      { error: "訂單查詢服務暫時無法使用。" },
-      { status: 503, headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
-  const supabase = createClient(url, secret, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  let access: { order_id: string; key_version: number } | null = null;
-  for (const [keyVersion, trackingSecret] of trackingKeyRing.keys) {
-    const tokenHash = hashTrackingToken(token, trackingSecret);
-    const { data, error } = await supabase
-      .from("public_order_tracking")
-      .select("order_id,key_version")
-      .eq("key_version", keyVersion)
-      .eq("token_hash", tokenHash)
-      .maybeSingle();
-    if (error) return fail();
-    if (data) { access = data; break; }
-  }
-  if (!access) return fail();
-
-  const orderId = access.order_id;
-  const { data: order, error: orderError } = await selectWithPickupColumns(
-    columns => supabase.from("orders").select(columns).eq("id", orderId).maybeSingle(),
-    "requested_pickup_at,due_at",
-    "id,order_number,status,payment_status,total,fulfillment,table_label,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))",
+  const { data: order, error } = await selectWithItemNotes(
+    noted => selectWithPickupColumns(
+      columns => found.supabase.from("orders").select(columns).eq("id", found.orderId).maybeSingle(),
+      "requested_pickup_at,due_at", noted),
+    ORDER_SELECT,
   );
-
-  if (orderError || !order) return fail();
-
-  return NextResponse.json({ order }, {
-    headers: {
-      "Cache-Control": "no-store, max-age=0",
-      "Referrer-Policy": "no-referrer",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
+  if (error || !order) return orderNotFound();
+  return trackingJson({ order });
 }

@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import LineNote from "@/app/_components/line-note";
 import ModifierDialog from "@/app/_components/modifier-dialog";
 import {
-  addToCart, MAX_QUANTITY, orderItems, refreshCart, selectionSummary, type CartLine, type CartSelection, type MenuItem, type ModifierGroup,
+  addToCart, MAX_QUANTITY, orderItems, refreshCart, selectionSummary, setLineNote, splitLine, type CartLine, type CartSelection, type MenuItem, type ModifierGroup,
 } from "@/lib/cart.mjs";
 import type { StoreOrderSource } from "@/lib/merchant-order.mjs";
 import { shouldPollDocument } from "@/lib/polling-policy.mjs";
@@ -14,7 +15,7 @@ import "./new-order.css";
 
 type Membership = { tenant_id: string; tenants: { id: string; name: string; slug: string } | null };
 type Category = { id: string; name: string };
-type Menu = { categories: Category[]; items: MenuItem[] };
+type Menu = { categories: Category[]; items: MenuItem[]; itemNotes: boolean };
 type Created = { order_number: number; total: number };
 
 const money = (value: number) => "NT$" + Math.round(value).toLocaleString("zh-TW");
@@ -76,14 +77,14 @@ export default function NewMerchantOrderPage() {
     setLoading(true);
     try {
       const { response, result } = await fetchJson<{
-        categories?: Category[]; products?: Omit<MenuItem, "modifierGroups">[]; modifierGroupsByProduct?: Record<string, ModifierGroup[]>;
+        categories?: Category[]; products?: Omit<MenuItem, "modifierGroups">[]; modifierGroupsByProduct?: Record<string, ModifierGroup[]>; itemNotes?: boolean;
       }>("/api/store-settings?slug=" + encodeURIComponent(slug));
       if (requestId !== latestMenuRequest.current) return;
       if (response.status === 404) throw new Error("店家通過平台審核後才能加單。");
       if (!response.ok || !result.products) throw new Error(result.error || "無法讀取菜單，請稍後再試。");
       const items: MenuItem[] = result.products.map(product => ({ ...product, modifierGroups: result.modifierGroupsByProduct?.[product.id] || [] }));
       const categories = result.categories || [];
-      setMenu({ categories, items });
+      setMenu({ categories, items, itemNotes: Boolean(result.itemNotes) });
       setMenuError("");
       setCategory(current => categories.some(item => item.id === current) ? current : categories[0]?.id || "");
       setCart(current => refreshCart(current, items));
@@ -193,7 +194,7 @@ export default function NewMerchantOrderPage() {
         <section className="new-order-panel" id="new-order-panel" aria-label="這筆訂單">
           <h2>這筆訂單 <span>{count} 份</span></h2>
           {cart.length === 0 ? <p className="new-order-empty">從菜單點選餐點。</p> : <ul className="new-order-lines">{cart.map(line => <li key={line.key}>
-            <div><strong>{line.item.name}</strong>{selectionSummary(line.item, line.selections) && <small>{selectionSummary(line.item, line.selections)}</small>}{!unconfirmed && line.invalid && <small className="is-warning">{line.soldOut ? "今日已售完，請移除" : "規格已更新，請移除後重選"}</small>}<span>{money(line.unitPrice * line.quantity)}</span></div>
+            <div><strong>{line.item.name}</strong>{selectionSummary(line.item, line.selections) && <small>{selectionSummary(line.item, line.selections)}</small>}{!unconfirmed && line.invalid && <small className="is-warning">{line.soldOut ? "今日已售完，請移除" : "規格已更新，請移除後重選"}</small>}<span>{money(line.unitPrice * line.quantity)}</span>{(menu.itemNotes || line.note) && <LineNote line={line} lineCount={cart.length} disabled={locked} onChange={value => setCart(current => setLineNote(current, line.key, value))} onSplit={() => setCart(current => splitLine(current, line.key))} />}</div>
             <div className="new-order-quantity"><button type="button" disabled={locked} aria-label={"減少" + line.item.name} onClick={() => changeQuantity(line.key, -1)}>−</button><b>{line.quantity}</b><button type="button" disabled={locked || line.invalid || line.quantity >= MAX_QUANTITY} aria-label={"增加" + line.item.name} onClick={() => changeQuantity(line.key, 1)}>＋</button></div>
           </li>)}</ul>}
           <fieldset className="new-order-form" disabled={locked}>
@@ -203,7 +204,7 @@ export default function NewMerchantOrderPage() {
             {form.fulfillment === "takeaway" && !form.isCompleted && <label>今天幾點來拿（選填，空白就是盡快）<input type="time" value={form.pickupTime} onChange={event => update({ pickupTime: event.target.value })} /></label>}
             <label>稱呼（選填）<input maxLength={60} value={form.customerName} onChange={event => update({ customerName: event.target.value })} placeholder={form.source === "phone" ? "例如：王小姐" : ""} /></label>
             <label>電話（選填）<input inputMode="tel" maxLength={30} value={form.customerPhone} onChange={event => update({ customerPhone: event.target.value })} /></label>
-            <label>備註（選填）<textarea rows={2} maxLength={500} value={form.note} onChange={event => update({ note: event.target.value })} /></label>
+            <label>{menu.itemNotes ? "整張訂單的備註（選填）" : "備註（選填）"}<textarea rows={2} maxLength={500} value={form.note} onChange={event => update({ note: event.target.value })} /></label>
             <label className="new-order-check"><input type="checkbox" checked={form.isPaid} onChange={event => update({ isPaid: event.target.checked })} />已經收款</label>
             <label className="new-order-check"><input type="checkbox" checked={form.isCompleted} onChange={event => update({ isCompleted: event.target.checked })} />餐點已經給客人（直接列為已完成）</label>
           </fieldset>

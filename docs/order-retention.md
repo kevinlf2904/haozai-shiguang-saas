@@ -5,6 +5,7 @@
 - Per-tenant IP rate-limit hashes: 24 hours.
 - Per-tenant phone rate-limit hashes: 24 hours.
 - Per-tenant checkout idempotency records: 7 days. A key reused after expiry may create a new order; clients must generate a fresh UUID for a new checkout.
+- Devices waiting for a ready notification (`order_ready_subscriptions`): deleted when the notification is sent or the order is cancelled, otherwise after 24 hours.
 - Each tenant cleanup call deletes at most 500 stale rows from each table. The scheduled all-tenant function applies that bounded cleanup once per tenant.
 
 This cleanup does **not** delete orders, order items, customer names, customer phone numbers, order notes, or public order-tracking links. Those records need a separately approved business/legal retention policy before any deletion is implemented.

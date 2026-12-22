@@ -12,6 +12,10 @@ import {
   TERMINAL_ORDER_STATUSES,
 } from "@/lib/polling-policy.mjs";
 import { selectWithPickupColumns } from "@/lib/pickup-time.mjs";
+import { selectWithItemNotes } from "@/lib/item-notes.mjs";
+import { NOTIFY_DEADLINE_MS, settleWithin } from "@/lib/push-notify.mjs";
+import { forgetReadyDevices, notifyOrderReady, type ReadyNoticeResult } from "@/lib/ready-notice.mjs";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { selectWithOptionalColumn } from "@/lib/optional-columns.mjs";
 
 export const runtime = "nodejs";
@@ -35,9 +39,19 @@ const ORDER_SELECT =
 type OrderRow = { id: string; status: string; created_at: string };
 type OrdersResult = { data: OrderRow[] | null; error: { code?: string; message: string } | null };
 const readOrders = (query: (columns: string) => PromiseLike<OrdersResult>) =>
-  selectWithOptionalColumn(
-    columns => selectWithPickupColumns(query, "requested_pickup_at,due_at", columns), "source", ORDER_SELECT);
+  selectWithItemNotes(noted => selectWithOptionalColumn(
+    columns => selectWithPickupColumns(query, "requested_pickup_at,due_at", columns), "source", noted), ORDER_SELECT);
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status });
+
+/** Tells the customer's phone when the food is ready; waits so the send is not cut off, but never for long. */
+async function tellCustomer(orderId: string, status: OrderStatus): Promise<ReadyNoticeResult> {
+  if (status !== "ready" && status !== "cancelled") return "none";
+  let supabase: ReturnType<typeof createSupabaseAdminClient>;
+  try { supabase = createSupabaseAdminClient(); } catch { return "none"; }
+  if (status === "ready") return settleWithin(notifyOrderReady({ supabase, orderId }), NOTIFY_DEADLINE_MS, "failed" as const);
+  await settleWithin(forgetReadyDevices({ supabase, orderId }), NOTIFY_DEADLINE_MS);
+  return "none";
+}
 
 async function authenticatedClient() {
   const supabase = await createSupabaseServerClient();
@@ -189,5 +203,5 @@ export async function PATCH(request: NextRequest) {
 
   if (updateError) return error("更新失敗，請確認店家權限。", 403);
   if (!updated) return error("訂單狀態已被其他人更新，請重新整理。", 409);
-  return NextResponse.json({ order: updated });
+  return NextResponse.json({ order: updated, customerNotice: await tellCustomer(updated.id, nextStatus) });
 }

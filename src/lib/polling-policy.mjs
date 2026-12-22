@@ -10,6 +10,9 @@ export const ACTIVE_ORDER_STATUSES = Object.freeze([
   "ready",
 ]);
 
+/** The food is not ready yet, so there is still something to notify the customer about. */
+export const WAITING_ORDER_STATUSES = Object.freeze(["pending", "accepted", "preparing"]);
+
 export const TERMINAL_ORDER_STATUSES = Object.freeze([
   "completed",
   "cancelled",

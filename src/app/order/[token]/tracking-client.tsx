@@ -7,9 +7,11 @@ import {
   isTerminalOrderStatus,
   ORDER_TRACKING_POLL_INTERVAL_MS,
   shouldPollDocument,
+  WAITING_ORDER_STATUSES,
 } from "@/lib/polling-policy.mjs";
 import { trackingStepMarker } from "@/lib/storefront-display.mjs";
 import { formatPickupTime } from "@/lib/pickup-time.mjs";
+import ReadyNotice from "./ready-notice";
 import "./tracking.css";
 
 type Order = {
@@ -20,8 +22,9 @@ type Order = {
   fulfillment: "takeaway" | "dine_in";
   table_label: string | null;
   created_at: string;
+  tenants?: { name: string; slug: string } | null;
   requested_pickup_at?: string | null; due_at?: string | null;
-  order_items: { id: string; product_name: string; unit_price: number; quantity: number; line_total: number; order_item_options?: { group_name: string; option_name: string; price_delta: number }[] }[];
+  order_items: { id: string; product_name: string; unit_price: number; quantity: number; line_total: number; note?: string; order_item_options?: { group_name: string; option_name: string; price_delta: number }[] }[];
 };
 
 const statusLabels: Record<Order["status"], string> = {
@@ -116,6 +119,7 @@ export default function OrderTrackingClient() {
               <strong>{statusLabels[order.status]}</strong>
               <span>{statusSubtitle}</span>
             </div>
+            {WAITING_ORDER_STATUSES.includes(order.status) && <ReadyNotice token={token} />}
             {order.status !== "cancelled" && <ol className="tracking-steps">
               {progress.map((step, index) => <li key={step} className={index <= currentIndex ? "done" : ""}>
                 <span className="tracking-dot">{trackingStepMarker(index, currentIndex, order.status)}</span>
@@ -134,9 +138,10 @@ export default function OrderTrackingClient() {
             <div className="tracking-items">
               <h2>餐點明細</h2>
               {order.order_items.map(item => <div className="tracking-item" key={item.id}>
-                <span>{item.product_name} × {item.quantity}{item.order_item_options?.length ? <small className="tracking-item-options">{item.order_item_options.map(option => option.group_name + "：" + option.option_name).join(" · ")}</small> : null}</span><strong>{money(item.line_total)}</strong>
+                <span>{item.product_name} × {item.quantity}{item.order_item_options?.length ? <small className="tracking-item-options">{item.order_item_options.map(option => option.group_name + "：" + option.option_name).join(" · ")}</small> : null}{item.note && <small className="tracking-item-note">備註：{item.note}</small>}</span><strong>{money(item.line_total)}</strong>
               </div>)}
             </div>
+            {order.tenants && <Link className="tracking-menu-link" href={"/store/" + order.tenants.slug}>回到{order.tenants.name}的菜單</Link>}
             {updatedAt && <p className="tracking-updated">最後更新：{updatedAt.toLocaleTimeString("zh-TW")}</p>}
             {error && !isTerminal && <p className="tracking-inline-error">{error}，系統會繼續嘗試更新。</p>}
           </> : null}

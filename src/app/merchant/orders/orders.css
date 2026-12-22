@@ -12,3 +12,5 @@
 .merchant-order-due{margin:10px 0 0;font-size:12px;color:#6d776c}.merchant-order-due strong{margin-left:4px;font-size:15px;color:#29372f}.merchant-order-due.is-scheduled strong{padding:3px 9px;border-radius:5px;background:#fdf3dc;color:#8a5a12;font-size:18px}
 .merchant-orders-intro-actions{display:flex;align-items:center;gap:12px}.add-order-link{padding:15px 20px;border-radius:8px;background:#194b3d;color:#fff;font-size:15px;font-weight:800;text-decoration:none;white-space:nowrap}.order-source{font-size:10px;padding:5px 8px;border-radius:20px;background:#fdf3dc;color:#8a5a12;font-weight:800}
 @media(max-width:600px){.merchant-orders-intro{flex-wrap:wrap;gap:14px}.merchant-orders-intro-actions{width:100%}.add-order-link{flex:1;text-align:center}}
+.order-item-note{display:block;width:fit-content;margin-top:5px;padding:4px 8px;border-radius:4px;background:#fdf3dc;color:#8a5a12;font-size:12px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}
+.merchant-orders-notice{padding:11px 13px;border-radius:6px;background:#eef5ef;color:#245c3e;font-size:12px}

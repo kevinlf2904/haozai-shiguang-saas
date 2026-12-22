@@ -17,7 +17,7 @@ import "./orders.css";
 import { StoreReviewNotice } from "../store-review-notice";
 
 type OrderStatus = "pending" | "accepted" | "preparing" | "ready" | "completed" | "cancelled";
-type OrderItem = { id: string; product_name: string; unit_price: number; quantity: number; line_total: number; order_item_options?: { group_name: string; option_name: string; price_delta: number }[] };
+type OrderItem = { id: string; product_name: string; unit_price: number; quantity: number; line_total: number; note?: string; order_item_options?: { group_name: string; option_name: string; price_delta: number }[] };
 type MerchantOrder = {
   id: string; order_number: number; customer_name: string; customer_phone: string;
   fulfillment: "takeaway" | "dine_in"; table_label: string | null; note: string;
@@ -41,6 +41,13 @@ const nextAction: Partial<Record<OrderStatus, { status: OrderStatus; label: stri
   accepted: { status: "preparing", label: "開始製作" },
   preparing: { status: "ready", label: "通知取餐" },
   ready: { status: "completed", label: "完成訂單" },
+};
+
+// What the store reads after pressing 通知取餐. Orders it keyed in itself have no tracking page.
+const readyNotices: Record<string, string> = {
+  sent: "已經送通知到客人的手機。",
+  none: "客人沒有開啟手機通知，會在訂單頁看到可以取餐。",
+  failed: "手機通知沒有送成功，客人仍會在訂單頁看到可以取餐。",
 };
 
 const SORT_STORAGE_KEY = "haoshiguang_merchant_orders_sort";
@@ -68,6 +75,7 @@ export default function MerchantOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [newOrderIds, setNewOrderIds] = useState<string[]>([]);
   const seenOrderIds = useRef<Set<string> | null>(null);
@@ -230,14 +238,18 @@ export default function MerchantOrdersPage() {
   async function patchOrder(order: MerchantOrder, change: { status: OrderStatus } | { paymentStatus: "paid" | "unpaid" }, fallbackError: string) {
     setBusyId(order.id);
     setError("");
+    setNotice("");
     try {
       const response = await fetch("/api/merchant/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId: order.id, ...change }),
       });
-      const result = await response.json() as { error?: string };
+      const result = await response.json() as { error?: string; customerNotice?: string };
       if (!response.ok) throw new Error(result.error || fallbackError);
+      if ("status" in change && change.status === "ready" && (!order.source || order.source === "online")) {
+        setNotice(`訂單 #${order.order_number}：${readyNotices[result.customerNotice || "none"]}`);
+      }
       await loadOrders();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : fallbackError);
@@ -313,6 +325,7 @@ export default function MerchantOrdersPage() {
     </nav>
     {activeOrdersTruncated && <p className="merchant-orders-error" role="alert">目前進行中訂單已超過 {activeOrdersLimit} 筆安全上限，畫面僅顯示最新 {activeOrdersLimit} 筆進行中訂單；請優先消化既有訂單或聯繫系統管理員。</p>}
     {error && <p className="merchant-orders-error" role="alert">{error}</p>}
+    {notice && <p className="merchant-orders-notice" role="status">{notice}</p>}
     {loading ? <div className="orders-empty">正在載入訂單…</div> : visibleOrders.length === 0 ?
       <div className="orders-empty"><strong>目前沒有符合條件的訂單</strong><span>新訂單送達後會顯示在這裡。</span></div> :
       <section className="merchant-order-list">
@@ -325,8 +338,8 @@ export default function MerchantOrdersPage() {
             </div>
             <div className="merchant-order-customer"><strong>{order.customer_name}</strong>{order.customer_phone && <a href={"tel:" + order.customer_phone}>{order.customer_phone}</a>}<span>{order.fulfillment === "dine_in" ? "內用 · " + (order.table_label || "未填桌號") : "外帶"}</span></div>
             {dueLabel(order) && <p className={"merchant-order-due" + (order.requested_pickup_at ? " is-scheduled" : "")}>{order.fulfillment === "dine_in" ? "出餐時間" : "取餐時間"} <strong>{dueLabel(order)}</strong></p>}
-            <ul className="merchant-order-items">{order.order_items.map(item => <li key={item.id}><span>{item.product_name} × {item.quantity}{item.order_item_options?.length ? <small className="order-item-options">{item.order_item_options.map(option => option.group_name + "：" + option.option_name).join(" · ")}</small> : null}</span><strong>{money(item.line_total)}</strong></li>)}</ul>
-            {order.note && <p className="merchant-order-note">備註：{order.note}</p>}
+            <ul className="merchant-order-items">{order.order_items.map(item => <li key={item.id}><span>{item.product_name} × {item.quantity}{item.order_item_options?.length ? <small className="order-item-options">{item.order_item_options.map(option => option.group_name + "：" + option.option_name).join(" · ")}</small> : null}{item.note && <small className="order-item-note">備註：{item.note}</small>}</span><strong>{money(item.line_total)}</strong></li>)}</ul>
+            {order.note && <p className="merchant-order-note">整張訂單的備註：{order.note}</p>}
             <div className="merchant-order-bottom"><div><span className={"payment-badge " + (order.payment_status === "paid" ? "is-paid" : "is-unpaid")}>{order.payment_status === "paid" ? "已付款" : "未付款"}</span><strong>{money(order.total)}</strong></div>
               <div className="merchant-order-actions">
                 {order.status !== "cancelled" && order.payment_status === "unpaid" && <button className="mark-paid" disabled={busyId === order.id} onClick={() => updatePayment(order, "paid")}>標記已付款</button>}

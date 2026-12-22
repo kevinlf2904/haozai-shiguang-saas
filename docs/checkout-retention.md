@@ -9,6 +9,7 @@ Vercel project, or an external scheduler is already configured.
 | `public_order_ip_limits` | 24 hours | Up to 500 rows per tenant per checkout |
 | `public_order_rate_limits` | 24 hours | Up to 500 rows per tenant per checkout |
 | `public_order_idempotency` | 7 days | Up to 500 rows per tenant per checkout |
+| `order_ready_subscriptions` | 24 hours, usually less | Up to 500 rows per tenant per checkout |
 
 Rate-limit decisions continue to use only the rolling 10-minute window. Keeping
 hashes for 24 hours provides a short operational investigation window without

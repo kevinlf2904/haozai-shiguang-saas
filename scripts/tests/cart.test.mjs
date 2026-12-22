@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  addToCart, buildCartLine, CART_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, pruneSavedCart, rebuildCart, rebuildNotice, refreshCart, selectionSummary, serializeCart,
+  addToCart, buildCartLine, CART_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, pruneSavedCart, rebuildCart, rebuildNotice, refreshCart, selectionSummary, serializeCart, setLineNote, splitLine,
 } from "../../src/lib/cart.mjs";
 
 const staple = {
@@ -29,6 +29,33 @@ test("the same dish and options share a line; the order of ticking does not matt
   assert.equal(again[1].quantity, 2);
   assert.equal(selectionSummary(pork, cart[1].selections), "主食：炒飯 · 加料：滷蛋、青菜");
   assert.deepEqual(orderItems(cart)[0], { productId: "p1", quantity: 2, selections: [] });
+});
+
+test("one bowl can get its own note; the rest of the line stays as it was", () => {
+  let noted = splitLine(cart, cart[0].key);
+  assert.deepEqual(noted.map(line => [line.item.name, line.quantity]), [["海鮮湯麵", 1], ["海鮮湯麵", 1], ["燒肉飯", 1]]);
+  assert.equal(new Set(noted.map(line => line.key)).size, 3);
+  noted = setLineNote(noted, noted[1].key, "不要蔥");
+  // Another one goes to the line without a note, or to a new line when all have one.
+  noted = addToCart(noted, noodles, []);
+  assert.deepEqual(noted.map(line => [line.quantity, line.note]), [[2, ""], [1, "不要蔥"], [1, ""]]);
+  const both = addToCart(setLineNote(noted, noted[0].key, "加辣"), noodles, []);
+  assert.deepEqual(both.map(line => [line.item.name, line.quantity, line.note]),
+    [["海鮮湯麵", 2, "加辣"], ["海鮮湯麵", 1, "不要蔥"], ["燒肉飯", 1, ""], ["海鮮湯麵", 1, ""]]);
+  assert.equal(new Set(both.map(line => line.key)).size, 4);
+  assert.deepEqual(orderItems(noted).map(item => item.note), [undefined, "不要蔥", undefined]);
+  assert.equal(splitLine(noted, noted[1].key).length, 3, "a single portion cannot be split");
+  assert.deepEqual(refreshCart(noted, menu), noted);
+});
+
+test("notes and separate lines survive a reload and come back when ordering again", () => {
+  const split = splitLine(cart, cart[0].key);
+  const read = lines => rebuildCart(parseSavedCart(serializeCart(lines, 1), CART_MAX_AGE_MS, 1), menu, { onlyOrderable: true }).lines;
+  // Two lines that still look the same must not melt into one portion.
+  assert.deepEqual(read(split).map(line => line.quantity), [1, 1, 1]);
+  assert.deepEqual(read(setLineNote(split, split[1].key, "不要蔥")).map(line => line.note), ["", "不要蔥", ""]);
+  const tampered = JSON.stringify({ v: 1, savedAt: 1, lines: [{ productId: "p1", name: "a", quantity: 1, selections: [], note: "字".repeat(101) }] });
+  assert.deepEqual(parseSavedCart(tampered, CART_MAX_AGE_MS, 1), []);
 });
 
 test("one line never goes above what the database accepts", () => {

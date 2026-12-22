@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { canUsePush, currentPushSubscription, ensurePushSubscription, isIos, isStandalone, savePushSubscription } from "@/lib/browser-push";
 
 type PushState =
   | "loading"
@@ -12,34 +13,7 @@ type PushState =
   | "on"
   | "error";
 
-function base64UrlToUint8Array(value: string) {
-  const padded = (value + "=".repeat((4 - (value.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(padded);
-  return Uint8Array.from(raw, character => character.charCodeAt(0));
-}
-
-function isIos() {
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-}
-
-function isStandalone() {
-  return window.matchMedia?.("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
-}
-
-async function saveSubscription(subscription: PushSubscription) {
-  const json = subscription.toJSON();
-  const response = await fetch("/api/merchant/push", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
-  });
-  if (!response.ok) {
-    const result = await response.json().catch(() => ({})) as { error?: string };
-    throw new Error(result.error || "無法儲存推播設定。");
-  }
-}
+const saveSubscription = (subscription: PushSubscription) => savePushSubscription("/api/merchant/push", subscription);
 
 /**
  * Lets a merchant turn on Web Push for this device, so new orders arrive even
@@ -53,8 +27,7 @@ export default function PushSetup() {
   const [opsAlerts, setOpsAlerts] = useState(false);
 
   const refresh = useCallback(async () => {
-    const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    if (!supported) {
+    if (!canUsePush()) {
       setState(isIos() && !isStandalone() ? "ios-needs-home-screen" : "unsupported");
       return;
     }
@@ -65,8 +38,7 @@ export default function PushSetup() {
       setPublicKey(result.publicKey);
       setOpsAlerts(Boolean(result.receivesOpsAlerts));
       if (Notification.permission === "denied") { setState("denied"); return; }
-      const registration = await navigator.serviceWorker.getRegistration("/");
-      const subscription = await registration?.pushManager.getSubscription();
+      const subscription = await currentPushSubscription();
       if (subscription && Notification.permission === "granted") {
         // Re-save quietly so the server keeps this device even if its record was removed.
         await saveSubscription(subscription).catch(() => {});
@@ -87,14 +59,7 @@ export default function PushSetup() {
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") { setState(permission === "denied" ? "denied" : "off"); return; }
-      const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-      await navigator.serviceWorker.ready;
-      const existing = await registration.pushManager.getSubscription();
-      const subscription = existing || await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: base64UrlToUint8Array(publicKey),
-      });
-      await saveSubscription(subscription);
+      await saveSubscription(await ensurePushSubscription(publicKey));
       setState("on");
       setMessage("已開啟。可以按「傳送測試通知」確認這台裝置收得到。");
     } catch (error) {
@@ -108,8 +73,7 @@ export default function PushSetup() {
     setBusy(true);
     setMessage("");
     try {
-      const registration = await navigator.serviceWorker.getRegistration("/");
-      const subscription = await registration?.pushManager.getSubscription();
+      const subscription = await currentPushSubscription();
       if (subscription) {
         await fetch("/api/merchant/push", {
           method: "DELETE",

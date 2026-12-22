@@ -1,0 +1,5 @@
+.line-note{display:grid;gap:6px;margin-top:7px;justify-items:start}
+.line-note input{width:100%;min-width:0;padding:9px 10px;border:1px solid #e6e7df;border-radius:4px;background:#fff;color:#26342d;font:inherit;font-size:16px}
+.line-note input:focus{outline:2px solid #b7c9b9;border-color:#194b3d}
+.line-note button{padding:7px 10px;border:1px solid #dfe3da;border-radius:5px;background:#fff;color:#526054;font-size:12px;cursor:pointer}
+.line-note input:disabled,.line-note button:disabled{opacity:.55;cursor:default}

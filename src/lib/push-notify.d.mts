@@ -7,7 +7,7 @@ export type PushSubscriptionRow = {
 };
 export type PushPayload = { title: string; body: string; url: string; tag: string };
 export type PushSendResult = { sent: number; failed: number; removed: number };
-type PushSender = {
+export type PushSender = {
   sendNotification(
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
     payload: string,
@@ -20,6 +20,9 @@ type AnySupabase = any;
 
 export function getVapidConfig(env?: NodeJS.ProcessEnv): { publicKey: string; privateKey: string; subject: string } | null;
 export function parseOpsAlertEmails(env?: NodeJS.ProcessEnv): string[];
+export function createPushSender(
+  payload: PushPayload, env?: NodeJS.ProcessEnv, sender?: PushSender,
+): ((subscription: Pick<PushSubscriptionRow, "endpoint" | "p256dh" | "auth_secret">) => Promise<"sent" | "gone" | "failed">) | null;
 export function sendPushToSubscriptions(
   supabase: AnySupabase,
   subscriptions: PushSubscriptionRow[],

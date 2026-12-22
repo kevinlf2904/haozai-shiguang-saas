@@ -4,6 +4,7 @@ import { clientNetwork, getTrustedClientIp } from "../../../lib/trusted-client-i
 import { normalizePhoneNumber } from "../../../lib/phone-normalization.mjs";
 import { deriveTrackingToken, hashTrackingToken, loadTrackingKeyRing } from "../../../lib/order-tracking-crypto.mjs";
 import { NOTIFY_DEADLINE_MS, notifyNewOrder, sendOpsAlert, settleWithin } from "../../../lib/push-notify.mjs";
+import { canStoreItemNotes, cleanItemNote } from "../../../lib/item-notes.mjs";
 import { isPickupTimestamp } from "../../../lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
@@ -15,6 +16,7 @@ type CheckoutItem = {
   category?: unknown;
   quantity?: unknown;
   selections?: unknown;
+  note?: unknown;
 };
 type CheckoutBody = {
   storeSlug?: unknown;
@@ -92,6 +94,7 @@ export async function POST(request: NextRequest) {
     category_name?: string;
     quantity: number;
     selections: { group_id: string; option_ids: string[] }[];
+    note?: string;
   }[] = [];
   for (const raw of body.items as CheckoutItem[]) {
     if (!raw || typeof raw !== "object" || !Number.isInteger(raw.quantity) ||
@@ -126,6 +129,10 @@ export async function POST(request: NextRequest) {
         item.selections.push({ group_id: selection.groupId, option_ids: selection.optionIds as string[] });
       }
     }
+    const itemNote = cleanItemNote(raw.note);
+    if (itemNote === null) return json("單品備註不可超過 100 個字。", 400);
+    // Left out when empty so retries started before this field existed still match.
+    if (itemNote) item.note = itemNote;
     items.push(item);
   }
 
@@ -163,6 +170,13 @@ export async function POST(request: NextRequest) {
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+
+  if (items.some(item => item.note)) {
+    const canStore = await canStoreItemNotes(supabase);
+    // An earlier try may have created the order, so "unknown" must not read as a refusal.
+    if (canStore === null) return json("訂單暫時無法建立，請稍後再試。", 503);
+    if (!canStore) return json("目前還不能幫每道菜寫備註，請清空後寫在整張訂單的備註。", 409);
+  }
 
   const activeTrackingSecret = trackingKeyRing.keys.get(trackingKeyRing.activeVersion)!;
   const trackingToken = deriveTrackingToken(body.storeSlug, idempotencyKey, activeTrackingSecret);

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { canStoreItemNotes } from "@/lib/item-notes.mjs";
 import { parseMerchantOrder } from "@/lib/merchant-order.mjs";
 
 export const runtime = "nodejs";
@@ -37,6 +38,11 @@ export async function POST(request: NextRequest) {
 
   let admin: ReturnType<typeof createSupabaseAdminClient>;
   try { admin = createSupabaseAdminClient(); } catch { return fail("加單服務尚未設定，請稍後再試。", 503); }
+  if (order.items.some(item => item.note)) {
+    const canStore = await canStoreItemNotes(admin);
+    if (canStore === null) return fail("系統忙碌中，還不確定有沒有加進去。", 500);
+    if (!canStore) return fail("目前還不能幫每道菜寫備註，請清空後寫在整張訂單的備註。", 409);
+  }
   // The database checks that this user belongs to the store and sets every price.
   const { data, error } = await admin.rpc("create_merchant_order", {
     p_actor: user.id,

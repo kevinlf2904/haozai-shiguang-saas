@@ -75,21 +75,16 @@ function withTimeout(promise, ms) {
 }
 
 /**
- * Sends one payload to each subscription row. Expired endpoints (404/410)
- * are deleted; other failures bump failure_count. Never throws.
+ * Returns a function that sends `payload` to one device and tells how it went:
+ * "sent", "gone" (this device will never answer again) or "failed". Never throws.
+ * Null when push is not configured.
  */
-export async function sendPushToSubscriptions(supabase, subscriptions, payload, env = process.env, sender = webpush) {
+export function createPushSender(payload, env = process.env, sender = webpush) {
   const vapid = getVapidConfig(env);
-  const result = { sent: 0, failed: 0, removed: 0 };
-  if (!vapid || !Array.isArray(subscriptions) || subscriptions.length === 0) return result;
-
+  if (!vapid) return null;
   const body = JSON.stringify(payload);
-  await Promise.allSettled(subscriptions.map(async subscription => {
-    if (!isAllowedPushEndpoint(subscription.endpoint)) {
-      result.removed += 1;
-      await supabase.from("push_subscriptions").delete().eq("id", subscription.id);
-      return;
-    }
+  return async subscription => {
+    if (!isAllowedPushEndpoint(subscription.endpoint)) return "gone";
     try {
       await withTimeout(sender.sendNotification(
         { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth_secret } },
@@ -101,25 +96,38 @@ export async function sendPushToSubscriptions(supabase, subscriptions, payload, 
           vapidDetails: vapid,
         },
       ), SEND_TIMEOUT_MS + 200);
+      return "sent";
+    } catch (error) {
+      return [404, 410].includes(Number(error?.statusCode)) ? "gone" : "failed";
+    }
+  };
+}
+
+/**
+ * Sends one payload to each subscription row. Expired endpoints (404/410)
+ * are deleted; other failures bump failure_count. Never throws.
+ */
+export async function sendPushToSubscriptions(supabase, subscriptions, payload, env = process.env, sender = webpush) {
+  const push = createPushSender(payload, env, sender);
+  const result = { sent: 0, failed: 0, removed: 0 };
+  if (!push || !Array.isArray(subscriptions) || subscriptions.length === 0) return result;
+
+  await Promise.allSettled(subscriptions.map(async subscription => {
+    const outcome = await push(subscription);
+    if (outcome === "sent") {
       result.sent += 1;
       await supabase.from("push_subscriptions")
         .update({ last_success_at: new Date().toISOString(), failure_count: 0 })
         .eq("id", subscription.id);
-    } catch (error) {
-      const statusCode = Number(error?.statusCode || 0);
-      if (statusCode === 404 || statusCode === 410) {
-        result.removed += 1;
-        await supabase.from("push_subscriptions").delete().eq("id", subscription.id);
-      } else {
-        result.failed += 1;
-        const failures = Number(subscription.failure_count || 0) + 1;
-        if (failures >= MAX_PUSH_FAILURES) {
-          result.removed += 1;
-          await supabase.from("push_subscriptions").delete().eq("id", subscription.id);
-        } else {
-          await supabase.from("push_subscriptions").update({ failure_count: failures }).eq("id", subscription.id);
-        }
-      }
+      return;
+    }
+    const failures = Number(subscription.failure_count || 0) + 1;
+    if (outcome === "failed") result.failed += 1;
+    if (outcome === "gone" || failures >= MAX_PUSH_FAILURES) {
+      result.removed += 1;
+      await supabase.from("push_subscriptions").delete().eq("id", subscription.id);
+    } else {
+      await supabase.from("push_subscriptions").update({ failure_count: failures }).eq("id", subscription.id);
     }
   }));
   return result;
