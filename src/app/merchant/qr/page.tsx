@@ -18,6 +18,7 @@ const CARDS_PER_PAGE = 4;
 // Twice the drawing size: sharp enough for a convenience-store print.
 const PICTURE_SCALE = 2;
 
+// JPEG because convenience-store kiosks and every phone accept it.
 async function savePicture(card: Card, fileName: string) {
   const picture = new Image();
   await new Promise((resolve, reject) => {
@@ -31,8 +32,19 @@ async function savePicture(card: Card, fileName: string) {
   const context = canvas.getContext("2d");
   if (!context) throw new Error("canvas_unavailable");
   context.drawImage(picture, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.95));
   if (!blob) throw new Error("picture_failed");
+  // Phones get the share sheet (save to photos, LINE, AirPrint). A download link is not
+  // an option there: inside an iPhone home-screen app it opens a view with no way back.
+  const file = new File([blob], fileName, { type: "image/jpeg" });
+  if (window.matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === "AbortError")) throw cause;
+    }
+    return;
+  }
   const address = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = address;
@@ -46,12 +58,16 @@ export default function MerchantQrPage() {
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [tenantId, setTenantId] = useState("");
   const [origin, setOrigin] = useState("");
+  const [homeScreenApp, setHomeScreenApp] = useState(false);
   const [mode, setMode] = useState<Mode>("counter");
   const [tableInput, setTableInput] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => { setOrigin(window.location.origin); }, []);
+  useEffect(() => {
+    setOrigin(window.location.origin);
+    setHomeScreenApp(window.matchMedia("(display-mode: standalone)").matches);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,7 +112,7 @@ export default function MerchantQrPage() {
     try {
       await savePicture(card, qrCardFileName(store.name, card.tableLabel));
     } catch {
-      setError("這台裝置無法存成圖片，請改用「列印」，或在電腦上開啟這一頁。");
+      setError("圖片沒有存成功，請再按一次；還是不行的話，請用手機瀏覽器或電腦開啟這一頁。");
     }
   }
 
@@ -128,7 +144,9 @@ export default function MerchantQrPage() {
           </label>}
           {mode === "tables" && tables.error && <p className="qr-error" role="alert">{tables.error}</p>}
           <button type="button" className="qr-print" disabled={cards.length === 0} onClick={() => window.print()}>{mode === "tables" && cards.length > 0 ? `列印（${pages.length} 頁）` : "列印"}</button>
-          <p className="qr-help">沒有印表機的話，按卡片下方的「存成圖片」，拿去超商印。貼出去前先用自己的手機掃一次，確認打得開。</p>
+          {homeScreenApp && <p className="qr-help">你是從主畫面圖示開的，如果按列印沒有反應，請改用手機瀏覽器開啟這一頁。</p>}
+          <p className="qr-help">沒有印表機的話，可以在列印畫面另存成 PDF，或按卡片下方的「存成圖片」，再拿去超商印。</p>
+          <p className="qr-help">貼出去之前，請用一支沒登入過後台的手機掃掃看，確認客人打得開。</p>
           <p className="qr-address">客人會開啟：<a href={storeOrderUrl(origin, store.slug)} target="_blank" rel="noreferrer">{storeOrderUrl(origin, store.slug)}</a></p>
         </section>
       </>}

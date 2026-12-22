@@ -27,17 +27,21 @@ export function tableLabelFromSearch(search) {
   return label.length <= TABLE_LABEL_MAX ? label : "";
 }
 
+// Every dash and tilde people type for a range, with any spaces around it.
+const RANGE_MARK = /\s*[-~\u2010-\u2015\u2212\u301c]+\s*/g;
+
 /**
- * Turn "1-8、吧台1" into one label per table. Ranges count upwards ("1-8", "A1-A8");
- * anything else is taken as the label itself.
+ * Turn "1-8、吧台1" into one label per table. Ranges count upwards ("1-8", "A1-A8",
+ * "1至8號"); anything else is taken as the label itself.
  */
 export function parseTableLabels(input) {
   const labels = new Set();
   const tooMany = { labels: [], error: `一次最多 ${TABLE_COUNT_MAX} 張，請分批列印。` };
-  for (const raw of input.normalize("NFKC").split(/[\s,、;。]+/)) {
-    const part = cleanText(raw);
-    if (!part) continue;
-    const range = /^(\D*)(\d{1,4})[-~–—至到](\D*)(\d{1,4})$/u.exec(part);
+  for (const raw of input.normalize("NFKC").replace(RANGE_MARK, "-").split(/[\s,、;。]+/)) {
+    // The card already says 桌號, so "3號" and "3桌" are simply table 3.
+    const part = cleanText(raw).replace(/(\d)[桌號](?=$|[-至到])/g, "$1");
+    if (!/[\p{L}\p{N}]/u.test(part)) continue;
+    const range = /^(\D*)(\d{1,4})[-至到](\D*)(\d{1,4})$/u.exec(part);
     if (range && (range[3] === "" || range[3] === range[1]) && Number(range[2]) < Number(range[4])) {
       const [, prefix, first, , last] = range;
       if (Number(last) - Number(first) >= TABLE_COUNT_MAX) return tooMany;
@@ -60,13 +64,13 @@ export function parseTableLabels(input) {
  */
 export function isTemporaryOrigin(origin) {
   const { protocol, hostname } = new URL(origin);
-  return protocol !== "https:" || hostname.includes("--") || !hostname.includes(".") || /^[\d.]+$/.test(hostname);
+  return protocol !== "https:" || (hostname.endsWith(".netlify.app") && hostname.includes("--")) || !hostname.includes(".") || /^[\d.]+$/.test(hostname);
 }
 
 const escapeXml = value => value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 
-// Rough printed width in em: CJK and full-width characters are square, the rest about 0.62.
-const charWidth = char => char.codePointAt(0) >= 0x2e80 ? 1 : 0.62;
+// Rough printed width in em, on the wide side: CJK and full-width characters are square.
+const charWidth = char => char.codePointAt(0) >= 0x2e80 ? 1 : /[MW@%]/.test(char) ? 0.98 : /[A-Zmw&]/.test(char) ? 0.8 : 0.62;
 const textWidth = text => [...text].reduce((sum, char) => sum + charWidth(char), 0);
 
 function wrapText(text, size, width) {
@@ -131,5 +135,5 @@ export function buildQrCardSvg({ storeName, url, tableLabel = "" }) {
 
 export function qrCardFileName(storeName, tableLabel = "") {
   const name = [cleanText(storeName), tableLabel ? `桌號${tableLabel}` : "櫃台", "點餐QRCode"].filter(Boolean).join("-");
-  return name.replace(/[\\/:*?"<>|\s]+/g, "_") + ".png";
+  return name.replace(/[\\/:*?"<>|\s]+/g, "_") + ".jpg";
 }

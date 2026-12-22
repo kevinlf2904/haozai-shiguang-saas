@@ -116,6 +116,11 @@ test("table input accepts ranges, names and full-width typing", () => {
   assert.deepEqual(parseTableLabels("A1-A3 B1-2").labels, ["A1", "A2", "A3", "B1", "B2"]);
   assert.deepEqual(parseTableLabels("01-03").labels, ["01", "02", "03"]);
   assert.deepEqual(parseTableLabels("3, 3, 1-3").labels, ["3", "1", "2"]);
+  for (const typed of ["1 - 3", "1 ~ 3", "1——3", "1〜3", "1−3", "1-3桌", "1號-3號", "1至3號", "1到3"]) {
+    assert.deepEqual(parseTableLabels(typed).labels, ["1", "2", "3"], typed);
+  }
+  assert.deepEqual(parseTableLabels("3號、吧台2桌、二樓").labels, ["3", "吧台2", "二樓"]);
+  assert.deepEqual(parseTableLabels("- 、 ！").labels, []);
   assert.deepEqual(parseTableLabels("8-1").labels, ["8-1"]);
   assert.deepEqual(parseTableLabels(" 、 "), { labels: [], error: "" });
   assert.equal(parseTableLabels("1-60").labels.length, 60);
@@ -127,6 +132,7 @@ test("table input accepts ranges, names and full-width typing", () => {
 test("printing from a preview or local address is flagged", () => {
   assert.equal(isTemporaryOrigin(SITE), false);
   assert.equal(isTemporaryOrigin("https://order.example.tw"), false);
+  assert.equal(isTemporaryOrigin("https://xn--fct60z8zk.tw"), false);
   assert.equal(isTemporaryOrigin("https://deploy-preview-37--haozai-shiguang.netlify.app"), true);
   assert.equal(isTemporaryOrigin("http://localhost:3000"), true);
   assert.equal(isTemporaryOrigin("http://127.0.0.1:3000"), true);
@@ -149,6 +155,6 @@ test("the card escapes store text and holds the whole code with its margin", () 
 });
 
 test("picture file names are safe on phones and computers", () => {
-  assert.equal(qrCardFileName("老張麵店"), "老張麵店-櫃台-點餐QRCode.png");
-  assert.equal(qrCardFileName("A/B 店", "吧台:1"), "A_B_店-桌號吧台_1-點餐QRCode.png");
+  assert.equal(qrCardFileName("老張麵店"), "老張麵店-櫃台-點餐QRCode.jpg");
+  assert.equal(qrCardFileName("A/B 店", "吧台:1"), "A_B_店-桌號吧台_1-點餐QRCode.jpg");
 });

@@ -24,7 +24,7 @@ test("店家可列印櫃台與各桌點餐 QR Code，並存成圖片", async ({ 
   const cards = page.locator(".qr-sheet img");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toHaveAttribute("alt", /櫃台 點餐 QR Code/);
-  expect(await cards.first().evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(1050);
+  await expect.poll(() => cards.first().evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(1050);
   await expect(page.locator(".qr-address a")).toHaveAttribute("href", "http://127.0.0.1:3000/store/laozhang");
   // This test server is not the public site, so the page must say so.
   await expect(page.getByText(/你現在開的是測試網址/)).toBeVisible();
@@ -47,7 +47,7 @@ test("店家可列印櫃台與各桌點餐 QR Code，並存成圖片", async ({ 
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "存成圖片（桌號 1）" }).click();
-  expect((await download).suggestedFilename()).toMatch(/桌號1-點餐QRCode\.png$/);
+  expect((await download).suggestedFilename()).toMatch(/桌號1-點餐QRCode\.jpg$/);
 
   await page.getByLabel("桌號").fill("1-100");
   await expect(page.getByText("一次最多 60 張，請分批列印。")).toBeVisible();
