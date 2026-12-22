@@ -7,6 +7,8 @@ const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SU
 });
 const customer = "E2E 購物車保留";
 const phone = "0977000001";
+// A number may only order a few times in ten minutes, so this file uses two.
+const secondPhone = "0977000002";
 
 let restore: { tenantId: string; settings: Record<string, unknown>; dishes: { id: string; price: number }[] } | null = null;
 
@@ -204,6 +206,36 @@ test("同一支手機開兩個分頁：購物車同步，舊分頁不會蓋掉�
   await expect(second.getByText("訂單已建立")).toBeVisible();
   await expect(page.locator(".checkout-interrupted")).toHaveCount(0);
   await expect(page.locator(".cart-line")).toHaveCount(0);
+});
+
+test("送單卡住時在另一個分頁重新送出：舊分頁不會再送一筆", async ({ page, context }) => {
+  await page.goto("/store/laozhang");
+  await add(page, "飯類", "白飯");
+  await page.getByLabel("稱呼").fill(customer);
+  await page.getByLabel("聯絡電話").fill(secondPhone);
+  // The request hangs, then fails without ever reaching the server.
+  let drop = () => {};
+  const held = new Promise<void>(resolve => { drop = resolve; });
+  await page.route("**/api/orders", async route => { await held; await route.abort(); }, { times: 1 });
+  await page.getByRole("button", { name: /送出訂單/ }).click();
+  await expect(page.getByRole("button", { name: /正在送出/ })).toBeVisible();
+
+  const second = await context.newPage();
+  await second.goto("/store/laozhang");
+  await second.getByRole("button", { name: /沒有成立/ }).click();
+  await expect(second.locator(".cart-line")).toHaveCount(1);
+  await second.getByLabel("稱呼").fill(customer);
+  await second.getByLabel("聯絡電話").fill(secondPhone);
+  await second.getByRole("button", { name: /送出訂單/ }).click();
+  await expect(second.getByText("訂單已建立")).toBeVisible();
+
+  drop();
+  await expect(page.locator(".checkout-error")).toContainText("另一個分頁");
+  await expect(page.getByRole("button", { name: /確認這筆訂單/ })).toHaveCount(0);
+  await expect(page.locator(".cart-line")).toHaveCount(0);
+  const { count } = await admin.from("orders").select("id", { count: "exact", head: true })
+    .eq("tenant_id", restore!.tenantId).eq("customer_name", customer);
+  expect(count).toBe(1);
 });
 
 test("瀏覽器不讓網站存資料時，仍然可以點餐", async ({ page }) => {

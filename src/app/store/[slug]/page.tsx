@@ -86,12 +86,9 @@ export default function StorefrontPage() {
   const cartPanelRef = useRef<HTMLElement>(null);
   // The saved cart as this tab last wrote or read it; anything else came from another tab.
   const savedCartText = useRef<string | null>(null);
-  const lockedRef = useRef(false);
-  const waitingRef = useRef(false);
-  const menuRef = useRef<MenuItem[]>([]);
-  lockedRef.current = locked;
-  waitingRef.current = unconfirmed !== null && !submitting;
-  menuRef.current = menuItems;
+  // The "being sent" mark this tab left; when it changes, another tab settled the order.
+  const sentMark = useRef<string | null>(null);
+  const followStorageRef = useRef<() => void>(() => {});
   const refreshStorefrontRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -112,33 +109,17 @@ export default function StorefrontPage() {
   // Another tab of this store (scanning the table code again opens one) changed the
   // cart or is sending an order: follow it instead of ordering the same food twice.
   useEffect(() => {
-    const cartKey = savedCartKey(params.slug);
-    const followOtherTab = (event: Event) => {
-      const settledElsewhere = event instanceof StorageEvent && event.key === sendingKey(params.slug) && event.newValue === null;
-      if (lockedRef.current) {
-        // The order this tab was still asking about has been settled in the other tab.
-        if (!waitingRef.current || !settledElsewhere) return;
-        setUnconfirmed(null);
-        setCheckoutError("");
-      }
-      setInterrupted(hasUnansweredOrder(params.slug));
-      const text = readStored(cartKey);
-      if (text === savedCartText.current || !menuRef.current.length) return;
-      savedCartText.current = text;
-      setIdempotencyKey("");
-      writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
-      setCart(rebuildCart(parseSavedCart(text, CART_MAX_AGE_MS), menuRef.current).lines);
-    };
-    window.addEventListener("storage", followOtherTab);
+    const follow = () => followStorageRef.current();
+    window.addEventListener("storage", follow);
     // A phone may not deliver storage events to a tab that was in the background.
-    window.addEventListener("focus", followOtherTab);
-    document.addEventListener("visibilitychange", followOtherTab);
+    window.addEventListener("focus", follow);
+    document.addEventListener("visibilitychange", follow);
     return () => {
-      window.removeEventListener("storage", followOtherTab);
-      window.removeEventListener("focus", followOtherTab);
-      document.removeEventListener("visibilitychange", followOtherTab);
+      window.removeEventListener("storage", follow);
+      window.removeEventListener("focus", follow);
+      document.removeEventListener("visibilitychange", follow);
     };
-  }, [params.slug]);
+  }, []);
 
   // A table's printed QR Code opens this page with ?table=…: start as a dine-in order for it.
   useEffect(() => {
@@ -174,6 +155,7 @@ export default function StorefrontPage() {
         setSelectedProduct(current => current ? nextProducts.find(product => product.id === current.id) ?? null : null);
         setActiveCategory(current => nextCategories.some(category => category.id === current) ? current : nextCategories[0]?.id || "");
         const cartKey = savedCartKey(params.slug);
+        if (restored) followStorageRef.current();
         const text = readStored(cartKey);
         if (restored) {
           setCart(current => refreshCart(current, nextProducts));
@@ -243,6 +225,35 @@ export default function StorefrontPage() {
     savedCartText.current = readStored(savedCartKey(params.slug));
   }
 
+  /** Another tab answered for the order this tab is sending or still asking about. */
+  function settledElsewhere() {
+    return sentMark.current !== null && readStored(sendingKey(params.slug)) !== sentMark.current;
+  }
+
+  /** This tab knows how its order ended. A mark left by another tab is not ours to remove. */
+  function clearSentMark() {
+    if (!settledElsewhere()) writeStored(sendingKey(params.slug), null);
+    sentMark.current = null;
+  }
+
+  /** Shows what is saved now, unless this tab's own order is still open. */
+  function followStorage(settled = !submitting && unconfirmed !== null && settledElsewhere()) {
+    if (locked && !settled) return;
+    if (settled) {
+      sentMark.current = null;
+      setUnconfirmed(null);
+      setCheckoutError("剛才那筆訂單已經在另一個分頁處理好了。");
+    }
+    setInterrupted(hasUnansweredOrder(params.slug));
+    const text = readStored(savedCartKey(params.slug));
+    if (text === savedCartText.current || !menuItems.length) return;
+    savedCartText.current = text;
+    setIdempotencyKey("");
+    writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
+    setCart(rebuildCart(parseSavedCart(text, CART_MAX_AGE_MS), menuItems).lines);
+  }
+  followStorageRef.current = () => followStorage();
+
   function addConfigured(item: MenuItem, selections: CartSelection[]) {
     if (locked || item.sold_out_today) return;
     if (!selectionsAreValid(item, selections)) return;
@@ -271,16 +282,19 @@ export default function StorefrontPage() {
 
   /** The customer asked the store whether the interrupted order exists. */
   function settleInterrupted(orderExists: boolean) {
-    writeStored(sendingKey(params.slug), null);
     invalidateCheckoutAttempt();
-    setInterrupted(false);
-    if (!orderExists) return;
-    // These dishes are already ordered: empty the cart so they are not sent again.
-    // The saved text also covers a menu that has not loaded yet.
-    const ordered = readStored(savedCartKey(params.slug));
-    if (parseSavedCart(ordered, CART_MAX_AGE_MS).length) rememberLastOrder(ordered);
-    changeCart([]);
-    setCartNotice("");
+    if (orderExists) {
+      // These dishes are already ordered: empty the cart so they are not sent again.
+      // The saved text also covers a menu that has not loaded yet.
+      const ordered = readStored(savedCartKey(params.slug));
+      if (parseSavedCart(ordered, CART_MAX_AGE_MS).length) rememberLastOrder(ordered);
+      changeCart([]);
+      setCartNotice("");
+    }
+    // Last, so a tab waiting for this mark finds the cart already up to date.
+    writeStored(sendingKey(params.slug), null);
+    // The answer may have arrived meanwhile and emptied the saved cart.
+    followStorage();
   }
 
   /** Dishes and options only, for 「再點一次」 on this device. */
@@ -302,9 +316,14 @@ export default function StorefrontPage() {
     setCheckoutError("");
     // No checks here for a repeat: the database returns the existing order, or
     // applies its own checks when there is none.
+    if (unconfirmed && settledElsewhere()) return followStorage(true);
     if (unconfirmed) return sendOrder(unconfirmed.key, unconfirmed.body, unconfirmed.cart);
     // Another tab may have sent an order since this page was opened.
     if (interrupted || hasUnansweredOrder(params.slug)) return setInterrupted(true);
+    if (readStored(savedCartKey(params.slug)) !== savedCartText.current) {
+      followStorage();
+      return setCheckoutError("購物車已經在另一個分頁更新，請確認後再送出。");
+    }
     if (settingsLoading || settingsError || !isOpenNow) return setCheckoutError("店家目前未開放線上接單，請稍後再試。");
     if (cart.length === 0) return setCheckoutError("請先選擇餐點。");
     if (cart.some(line => line.soldOut)) return setCheckoutError("購物車裡有餐點今天已售完，請先移除再送出。");
@@ -330,6 +349,7 @@ export default function StorefrontPage() {
       setIdempotencyKey(requestKey);
       writeStored(idempotencyStorageKey(params.slug), requestKey, "sessionStorage");
       writeStored(sendingKey(params.slug), String(Date.now()));
+      sentMark.current = readStored(sendingKey(params.slug));
       const response = await fetch("/api/orders", {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": requestKey }, body,
       }).catch(() => { throw new Error("網路連線異常，請稍後再試。"); });
@@ -338,7 +358,7 @@ export default function StorefrontPage() {
       // was created. A 4xx from the hosting layer (no message of ours) says nothing.
       answered = response.status >= 400 && response.status < 500 && typeof result.error === "string"
         && ![401, 403, 408].includes(response.status);
-      if (answered) { setUnconfirmed(null); writeStored(sendingKey(params.slug), null); }
+      if (answered) { setUnconfirmed(null); clearSentMark(); }
       // 409 means the menu or hours changed (e.g. a dish just sold out): reload now
       // so the cart marks the affected line instead of waiting for the next poll.
       if (response.status === 409) void refreshStorefrontRef.current();
@@ -351,10 +371,12 @@ export default function StorefrontPage() {
       setConfirmedOrder({ ...result.order, total: confirmedTotal });
       changeCart([]); setIdempotencyKey(""); setPickupAt(""); setUnconfirmed(null); setCartNotice("");
       answered = true;
-      writeStored(sendingKey(params.slug), null);
+      clearSentMark();
       rememberLastOrder(serializeCart(sentCart));
       writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
     } catch (error) {
+      // The other tab's answer counts: asking again could create the order twice.
+      if (!answered && settledElsewhere()) return followStorage(true);
       if (!answered) setUnconfirmed({ key: requestKey, body, cart: sentCart });
       setCheckoutError(error instanceof Error ? error.message : "網路連線異常，請稍後再試。");
     } finally { setSubmitting(false); }

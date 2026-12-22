@@ -144,8 +144,10 @@ export default function NewMerchantOrderPage() {
       if (unconfirmed && (response.status === 401 || response.status === 403)) {
         throw new Error("登入已經過期，還不確定剛才那筆有沒有加進去。請另開分頁登入，在訂單管理確認後再回來。");
       }
-      // Any other 4xx means the order was not created; anything else unclear may have been.
-      answered = response.ok ? Boolean(result.order) : response.status < 500;
+      // Any other 4xx from our API means the order was not created. A 5xx, or a 4xx
+      // from the hosting layer (no message of ours), may follow one that was.
+      answered = response.ok ? Boolean(result.order)
+        : response.status < 500 && response.status !== 408 && typeof result.error === "string";
       if (response.status === 401) { router.replace("/merchant/login"); return; }
       if (response.status === 409) void loadMenu();
       if (!response.ok || !result.order) throw new Error(result.error || "還不確定有沒有加進去。");
