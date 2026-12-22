@@ -169,15 +169,22 @@ export async function PATCH(request: NextRequest) {
     if (!(paymentTransitions[currentPayment] || []).includes(nextPayment)) {
       return error("此訂單目前不能變更成這個付款狀態。", 409);
     }
-    const { data: updated, error: updateError } = await supabase
+    const update = supabase
       .from("orders")
       .update({ payment_status: nextPayment })
       .eq("id", body.orderId)
-      .eq("payment_status", currentPayment)
+      .eq("payment_status", currentPayment);
+    // The customer may have cancelled since this screen was loaded. Back to unpaid
+    // stays possible, for money the store has given back.
+    const { data: updated, error: updateError } = await (nextPayment === "paid" ? update.neq("status", "cancelled") : update)
       .select("id,payment_status")
       .maybeSingle();
     if (updateError) return error("更新失敗，請確認店家權限。", 403);
-    if (!updated) return error("付款狀態已被其他人更新，請重新整理。", 409);
+    if (!updated) {
+      const { data: latest } = await supabase.from("orders").select("status").eq("id", body.orderId).maybeSingle();
+      return error(latest?.status === "cancelled" ? "這筆訂單已經取消，沒有標記付款。如果已經收了錢，請退還給客人。"
+        : "付款狀態已被其他人更新，請重新整理。", 409);
+    }
     return NextResponse.json({ order: updated });
   }
 

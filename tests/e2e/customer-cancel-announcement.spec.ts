@@ -82,6 +82,12 @@ test("客人在接單前自己取消，接單頁看得出來；接單或收款�
   expect((await page.request.post(`/api/orders/${order.tracking_token}/cancel`)).status()).toBe(200);
   expect((await page.request.post(`/api/orders/${"0".repeat(64)}/cancel`)).status()).toBe(404);
 
+  // Nor can the store take money for it from a screen that is still from before.
+  const patch = (data: object) => kitchen.request.patch("/api/merchant/orders", { data: { orderId: order.id, ...data } });
+  const late = await patch({ paymentStatus: "paid" });
+  expect(late.status()).toBe(409);
+  expect((await late.json()).error).toContain("已經取消");
+
   // The kitchen's screen is still from before: accepting is refused, and it catches up.
   await cardOf(order.order_number).getByRole("button", { name: "接受訂單" }).click();
   await expect(kitchen.locator(".merchant-orders-error")).toContainText("客人已經取消這筆訂單");
@@ -150,9 +156,13 @@ test("店家公告：只顯示今天的隔天自動消失，可以一直顯示�
   await phoneScreenshot(menu, "customer-announcement");
 
   // Saving the other settings leaves the announcement alone.
+  await card.getByLabel("公告內容").fill("還沒決定");
+  await expect(card).toContainText("還沒更新");
   await page.getByRole("button", { name: "儲存營業設定" }).click();
   await expect(page.getByText("營業設定已儲存")).toBeVisible();
-  await expect(card).toContainText(text);
+  await expect(card.locator(".announcement-current")).toContainText(text);
+  await openMenu();
+  await expect(announcement).toContainText(text);
 
   // The next day nobody has to take it down.
   expect((await admin.from("store_settings").update({ announcement_until: "2026-01-01" }).eq("tenant_id", tenantId)).error).toBeNull();

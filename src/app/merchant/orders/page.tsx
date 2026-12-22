@@ -77,6 +77,8 @@ export default function MerchantOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
+  // Kept apart from loading errors, which every automatic refresh clears.
+  const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [newOrderIds, setNewOrderIds] = useState<string[]>([]);
@@ -248,7 +250,7 @@ export default function MerchantOrdersPage() {
 
   async function patchOrder(order: MerchantOrder, change: { status: OrderStatus } | { paymentStatus: "paid" | "unpaid" }, fallbackError: string) {
     setBusyId(order.id);
-    setError("");
+    setActionError("");
     setNotice("");
     try {
       const response = await fetch("/api/merchant/orders", {
@@ -267,7 +269,7 @@ export default function MerchantOrdersPage() {
       }
       await loadOrders();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : fallbackError);
+      setActionError(cause instanceof Error ? cause.message : fallbackError);
     } finally {
       setBusyId("");
     }
@@ -345,6 +347,7 @@ export default function MerchantOrdersPage() {
     </nav>
     {activeOrdersTruncated && <p className="merchant-orders-error" role="alert">目前進行中訂單已超過 {activeOrdersLimit} 筆安全上限，畫面僅顯示最新 {activeOrdersLimit} 筆進行中訂單；請優先消化既有訂單或聯繫系統管理員。</p>}
     {error && <p className="merchant-orders-error" role="alert">{error}</p>}
+    {actionError && <p className="merchant-orders-error" role="alert">{actionError}</p>}
     {notice && <p className="merchant-orders-notice" role="status">{notice}</p>}
     {loading ? <div className="orders-empty">正在載入訂單…</div> : visibleOrders.length === 0 ?
       <div className="orders-empty"><strong>目前沒有符合條件的訂單</strong><span>新訂單送達後會顯示在這裡。</span></div> :

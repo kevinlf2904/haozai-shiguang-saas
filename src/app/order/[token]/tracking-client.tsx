@@ -151,6 +151,7 @@ export default function OrderTrackingClient() {
               </div>)}
             </div>
             {WAITING_ORDER_STATUSES.includes(order.status) && <CancelOrder token={token} phone={order.tenants?.phone || null} onChanged={refresh}
+              onCancelled={() => setOrder(current => current && { ...current, status: "cancelled", customer_cancelled_at: new Date().toISOString() })}
               canCancel={order.status === "pending" && order.payment_status === "unpaid" && order.customer_cancelled_at !== undefined} />}
             {order.tenants && <Link className="tracking-menu-link" href={"/store/" + order.tenants.slug}>回到{order.tenants.name}的菜單</Link>}
             {updatedAt && <p className="tracking-updated">最後更新：{updatedAt.toLocaleTimeString("zh-TW")}</p>}

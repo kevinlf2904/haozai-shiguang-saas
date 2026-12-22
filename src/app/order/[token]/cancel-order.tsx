@@ -6,8 +6,8 @@ import { useState } from "react";
  * Lets the customer cancel until the store accepts the order; after that, whom to call.
  * Asks on the page itself, because some in-app browsers never show confirm().
  */
-export default function CancelOrder({ token, canCancel, phone, onChanged }: {
-  token: string; canCancel: boolean; phone: string | null; onChanged: () => Promise<void>;
+export default function CancelOrder({ token, canCancel, phone, onCancelled, onChanged }: {
+  token: string; canCancel: boolean; phone: string | null; onCancelled: () => void; onChanged: () => Promise<void>;
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -19,8 +19,9 @@ export default function CancelOrder({ token, canCancel, phone, onChanged }: {
       const response = await fetch(`/api/orders/${token}/cancel`, { method: "POST" })
         .catch(() => { throw new Error("網路連線異常，還不確定有沒有取消，請再試一次。"); });
       const result = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) setError(result.error || "目前無法取消，請稍後再試。");
       setAsking(false);
+      if (response.ok) onCancelled();
+      else setError(result.error || "目前無法取消，請稍後再試。");
       // Also after a refusal: the store has usually just accepted the order.
       await onChanged();
     } catch (cause) {
