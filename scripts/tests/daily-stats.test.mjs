@@ -71,6 +71,22 @@ test("a renamed dish stays one row under its latest name; deleted dishes group b
   assert.deepEqual(summary.dishes.map(dish => [dish.name, dish.quantity, dish.amount]), [["新名", 2, 100], ["停賣的菜", 2, 60]]);
 });
 
+test("a dish deleted and re-created under the same name is one row; two live namesakes stay apart", () => {
+  const recreated = summarizeDailyOrders([
+    order("completed", "paid", 0, [item(null, "白飯", 2, 20)]), order("completed", "paid", 0, [item("new", "白飯", 1, 10)]),
+  ]);
+  assert.deepEqual(recreated.dishes.map(dish => [dish.name, dish.quantity, dish.amount]), [["白飯", 3, 30]]);
+  const namesakes = summarizeDailyOrders([
+    order("completed", "paid", 0, [item(null, "招牌", 1, 10), item("a", "招牌", 2, 20), item("b", "招牌", 3, 30)]),
+  ]);
+  assert.deepEqual(namesakes.dishes.map(dish => dish.quantity), [3, 2, 1]);
+});
+
+test("a pending order already marked paid is reported, not counted as collected", () => {
+  const summary = summarizeDailyOrders([order("pending", "paid", 70), order("pending", "unpaid", 30)]);
+  assert.deepEqual([summary.pendingCount, summary.pendingPaidCount, summary.pendingPaidAmount, summary.paidAmount], [2, 1, 70, 0]);
+});
+
 test("no orders gives zeros, not blanks", () => {
   const summary = summarizeDailyOrders([]);
   assert.equal(summary.orderCount, 0);

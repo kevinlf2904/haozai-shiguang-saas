@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { shiftStatsDate, type DailySummary } from "@/lib/daily-stats.mjs";
+import { isValidStatsDate, shiftStatsDate, type DailySummary } from "@/lib/daily-stats.mjs";
 import { signOutMerchant } from "@/lib/merchant-sign-out";
+import { MERCHANT_STATS_POLL_INTERVAL_MS, shouldPollDocument } from "@/lib/polling-policy.mjs";
 import "./stats.css";
 
 type Membership = { tenant_id: string; role: string; tenants: { id: string; name: string; slug: string } | null };
 type Stats = { date: string; today: string; summary: DailySummary };
+type LoadedStats = Stats & { loadedAt: Date };
 
 function money(value: number) {
   return new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(value);
@@ -25,7 +27,9 @@ export default function MerchantStatsPage() {
   // Empty means "today", so a page left open overnight moves on to the new day.
   const [date, setDate] = useState("");
   const [today, setToday] = useState("");
-  const [stats, setStats] = useState<Stats | null>(null);
+  const [stats, setStats] = useState<LoadedStats | null>(null);
+  // What is being typed in the date field, until it is a date that can be shown.
+  const [dateDraft, setDateDraft] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const latestRequest = useRef(0);
@@ -66,16 +70,18 @@ export default function MerchantStatsPage() {
     try {
       const query = new URLSearchParams({ tenantId });
       if (date) query.set("date", date);
-      const response = await fetch("/api/merchant/stats?" + query.toString(), { cache: "no-store" });
+      const response = await fetch("/api/merchant/stats?" + query.toString(), { cache: "no-store" })
+        .catch(() => { throw new Error("連不上網路，請確認連線後再重新整理。"); });
       if (response.status === 401) { router.replace("/merchant/login"); return; }
       const result = await response.json() as Partial<Stats> & { error?: string };
       if (requestId !== latestRequest.current) return;
       if (!response.ok || !result.summary || !result.date || !result.today) throw new Error(result.error || "無法讀取營業統計。");
-      setStats({ date: result.date, today: result.today, summary: result.summary });
+      setStats({ date: result.date, today: result.today, summary: result.summary, loadedAt: new Date() });
       setToday(result.today);
     } catch (cause) {
       if (requestId !== latestRequest.current) return;
-      setStats(null);
+      // A failed refresh keeps the last numbers with their update time; a new
+      // day or store has already been cleared below.
       setError(cause instanceof Error ? cause.message : "無法讀取營業統計。");
     } finally {
       if (requestId === latestRequest.current) setLoading(false);
@@ -90,13 +96,27 @@ export default function MerchantStatsPage() {
   }, [load]);
 
   useEffect(() => {
-    const refreshWhenVisible = () => { if (document.visibilityState === "visible") void load(); };
+    const refreshWhenVisible = () => { if (shouldPollDocument(document.visibilityState)) void load(); };
+    // Past days rarely change, so only today is refreshed on a timer.
+    const interval = date ? undefined : window.setInterval(refreshWhenVisible, MERCHANT_STATS_POLL_INTERVAL_MS);
+    window.addEventListener("focus", refreshWhenVisible);
     document.addEventListener("visibilitychange", refreshWhenVisible);
-    return () => document.removeEventListener("visibilitychange", refreshWhenVisible);
-  }, [load]);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [load, date]);
 
   function chooseDate(next: string) {
+    setDateDraft(null);
     setDate(next === today ? "" : next);
+  }
+
+  // Typing a year passes through values like 0002-12-22; wait for a usable date.
+  function editDate(value: string) {
+    if (isValidStatsDate(value) && value <= today) chooseDate(value);
+    else setDateDraft(value);
   }
 
   async function signOut() {
@@ -110,21 +130,21 @@ export default function MerchantStatsPage() {
 
   return <main className="merchant-stats-shell">
     <header className="merchant-stats-header"><Link href="/" className="merchant-stats-brand">好在有食光 <span>店家管理</span></Link>
-      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
+      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/modifiers">規格與加購</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
     <section className="merchant-stats-intro"><span>DAILY SALES</span><h1>營業統計</h1><p>每天幾單、賣多少錢、哪道菜賣最好。</p>
       {memberships.length > 1 && <label>管理店家<select value={tenantId} onChange={event => setTenantId(event.target.value)}>{memberships.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}</select></label>}
       {membership?.tenants && <small>目前店家：{membership.tenants.name}</small>}
     </section>
     {tenantId && canView && <section className="stats-toolbar" aria-label="選擇日期">
       <button type="button" disabled={!shownDate} onClick={() => chooseDate(shiftStatsDate(shownDate, -1))}>前一天</button>
-      <input type="date" aria-label="統計日期" value={shownDate} max={today || undefined} onChange={event => chooseDate(event.target.value)} />
+      <input type="date" aria-label="統計日期" value={dateDraft ?? shownDate} max={today || undefined} disabled={!today} onChange={event => editDate(event.target.value)} onBlur={() => setDateDraft(null)} />
       <button type="button" disabled={!shownDate || isToday} onClick={() => chooseDate(shiftStatsDate(shownDate, 1))}>後一天</button>
-      {!isToday && <button type="button" onClick={() => setDate("")}>回到今天</button>}
+      {!isToday && <button type="button" onClick={() => chooseDate("")}>回到今天</button>}
       <button type="button" className="stats-refresh" disabled={loading} onClick={() => void load()}>{loading ? "更新中…" : "重新整理"}</button>
     </section>}
     {error && <p className="stats-error" role="alert">{error}</p>}
     {summary && stats ? <>
-      <h2 className="stats-day">{stats.date === stats.today ? "今天 · " : ""}{dayLabel(stats.date)}</h2>
+      <h2 className="stats-day">{stats.date === stats.today ? "今天 · " : ""}{dayLabel(stats.date)}<small>更新於 {stats.loadedAt.toLocaleTimeString("zh-TW", { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hour12: false })}</small></h2>
       <section className="stats-cards" aria-label="當日營業數字">
         <div className="stats-card"><span>訂單數</span><strong data-testid="stats-order-count">{summary.orderCount} 筆</strong></div>
         <div className="stats-card is-main"><span>營業額</span><strong data-testid="stats-revenue">{money(summary.revenue)}</strong></div>
@@ -132,7 +152,7 @@ export default function MerchantStatsPage() {
         <div className="stats-card"><span>未收款{summary.unpaidCount > 0 ? `（${summary.unpaidCount} 筆）` : ""}</span><strong data-testid="stats-unpaid">{money(summary.unpaidAmount)}</strong></div>
       </section>
       {(summary.pendingCount > 0 || summary.cancelledCount > 0) && <ul className="stats-excluded">
-        {summary.pendingCount > 0 && <li>還有 {summary.pendingCount} 筆待接單（{money(summary.pendingAmount)}），接單後才會算進來。</li>}
+        {summary.pendingCount > 0 && <li>還有 {summary.pendingCount} 筆待接單（{money(summary.pendingAmount)}），接單後才會算進來{summary.pendingPaidCount > 0 ? `；其中 ${summary.pendingPaidCount} 筆已標記付款（${money(summary.pendingPaidAmount)}），也還沒算進已收款` : ""}。</li>}
         {summary.cancelledCount > 0 && <li>已取消 {summary.cancelledCount} 筆，不列入計算。</li>}
         {summary.cancelledPaidCount > 0 && <li className="is-warning">其中 {summary.cancelledPaidCount} 筆已取消的訂單仍標記「已付款」（{money(summary.cancelledPaidAmount)}），請確認是否已退款給顧客。</li>}
       </ul>}

@@ -14,6 +14,37 @@ const noStore = { headers: { "Cache-Control": "no-store" } };
 
 const fail = (message: string, status: number) => NextResponse.json({ error: message }, { status });
 
+/**
+ * Every order of the day, read in pages and de-duplicated by id. The exact count
+ * decides when the read is complete, so a lower server-side row limit or a
+ * shifted page can never silently change the totals.
+ */
+async function readDay(
+  supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>,
+  tenantId: string,
+  range: { startIso: string; endIso: string },
+): Promise<StatsOrder[] | "incomplete" | "error"> {
+  const orders = new Map<string, StatsOrder>();
+  let read = 0;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const { data, count, error } = await supabase.from("orders")
+      .select(STATS_SELECT, { count: "exact" })
+      .eq("tenant_id", tenantId)
+      .gte("created_at", range.startIso)
+      .lt("created_at", range.endIso)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(read, read + PAGE_SIZE - 1);
+    if (error || count === null) return "error";
+    const rows = (data || []) as unknown as (StatsOrder & { id: string })[];
+    for (const row of rows) orders.set(row.id, row);
+    read += rows.length;
+    if (read >= count) return orders.size === count ? Array.from(orders.values()) : "incomplete";
+    if (!rows.length) return "incomplete";
+  }
+  return "incomplete";
+}
+
 export async function GET(request: NextRequest) {
   const supabase = await createSupabaseServerClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -37,26 +68,12 @@ export async function GET(request: NextRequest) {
   const range = taipeiDayRange(date);
   if (!range) return fail("日期格式錯誤。", 400);
 
-  // Read every order of the day in pages. The exact count decides when to stop,
-  // so a lower server-side row limit can never silently shorten the totals.
-  const orders: StatsOrder[] = [];
-  let expected = 0;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const { data, count, error } = await supabase.from("orders")
-      .select(STATS_SELECT, { count: "exact" })
-      .eq("tenant_id", tenantId)
-      .gte("created_at", range.startIso)
-      .lt("created_at", range.endIso)
-      .order("created_at", { ascending: true })
-      .order("id", { ascending: true })
-      .range(orders.length, orders.length + PAGE_SIZE - 1);
-    if (error || count === null) return fail("無法讀取營業統計，請稍後再試。", 503);
-    orders.push(...((data || []) as unknown as StatsOrder[]));
-    expected = count;
-    if (!data?.length || orders.length >= expected) break;
-  }
-  // Better no number than a wrong one.
-  if (orders.length < expected) return fail("當天訂單太多，無法完整統計，請聯繫系統管理員。", 503);
+  // An order committed between two pages can shift the paging, so an incomplete
+  // read is tried once more before giving up. Better no number than a wrong one.
+  let result = await readDay(supabase, tenantId, range);
+  if (result === "incomplete") result = await readDay(supabase, tenantId, range);
+  if (result === "error") return fail("無法讀取營業統計，請稍後再試。", 503);
+  if (result === "incomplete") return fail("當天訂單無法完整讀取，請稍後重新整理。", 503);
 
-  return NextResponse.json({ date, today, summary: summarizeDailyOrders(orders) }, noStore);
+  return NextResponse.json({ date, today, summary: summarizeDailyOrders(result) }, noStore);
 }

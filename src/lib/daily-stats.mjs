@@ -32,12 +32,15 @@ export function shiftStatsDate(date, days) {
  * - Pending and cancelled orders are reported separately and never added to sales.
  * - A dish's amount uses line_total, so paid add-ons are included in the dish.
  * Dishes are grouped by product; a renamed dish shows its latest name. Orders
- * must be sorted oldest first for that.
+ * must be sorted oldest first for that. Two live dishes that share a name (in
+ * different categories) stay separate rows.
+ * 'pending' and 'refunded' payments are reserved for online payment and cannot
+ * occur yet; decide how they count here before enabling it.
  */
 export function summarizeDailyOrders(orders = []) {
   const summary = {
     orderCount: 0, revenue: 0, paidAmount: 0, unpaidAmount: 0, unpaidCount: 0,
-    pendingCount: 0, pendingAmount: 0,
+    pendingCount: 0, pendingAmount: 0, pendingPaidCount: 0, pendingPaidAmount: 0,
     cancelledCount: 0, cancelledPaidCount: 0, cancelledPaidAmount: 0,
   };
   const dishes = new Map();
@@ -47,6 +50,10 @@ export function summarizeDailyOrders(orders = []) {
     if (order.status === "pending") {
       summary.pendingCount += 1;
       summary.pendingAmount += total;
+      if (order.payment_status === "paid") {
+        summary.pendingPaidCount += 1;
+        summary.pendingPaidAmount += total;
+      }
       continue;
     }
     if (order.status === "cancelled") {
@@ -76,6 +83,16 @@ export function summarizeDailyOrders(orders = []) {
       dish.amount += Number(item.line_total) || 0;
       dishes.set(key, dish);
     }
+  }
+
+  // A dish deleted and re-created the same day leaves lines without a product;
+  // fold them into the live dish when the name points to exactly one.
+  for (const orphan of Array.from(dishes.values()).filter(dish => dish.key.startsWith("name:"))) {
+    const matches = Array.from(dishes.values()).filter(dish => dish !== orphan && dish.name === orphan.name);
+    if (matches.length !== 1) continue;
+    matches[0].quantity += orphan.quantity;
+    matches[0].amount += orphan.amount;
+    dishes.delete(orphan.key);
   }
 
   return {

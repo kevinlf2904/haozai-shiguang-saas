@@ -92,7 +92,7 @@ export default function MerchantMembersPage() {
   return <main className="merchant-members-shell">
     <header className="merchant-members-header">
       <Link href="/" className="merchant-members-brand">好在有食光 <span>店家管理</span></Link>
-      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><button onClick={signOut}>登出</button></nav>
+      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/stats">營業統計</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><button onClick={signOut}>登出</button></nav>
     </header>
     <section className="merchant-members-intro">
       <span>TEAM ACCESS</span><h1>店家會員管理</h1><p>邀請管理者與員工，並管理其在目前店家的存取權限。</p>

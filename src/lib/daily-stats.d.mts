@@ -7,7 +7,7 @@ export type StatsOrder = {
 export type DishSales = { key: string; name: string; quantity: number; amount: number };
 export type DailySummary = {
   orderCount: number; revenue: number; paidAmount: number; unpaidAmount: number; unpaidCount: number;
-  pendingCount: number; pendingAmount: number;
+  pendingCount: number; pendingAmount: number; pendingPaidCount: number; pendingPaidAmount: number;
   cancelledCount: number; cancelledPaidCount: number; cancelledPaidAmount: number;
   dishes: DishSales[];
 };
