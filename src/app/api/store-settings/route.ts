@@ -4,6 +4,8 @@ import { isMissingColumnError, TENANT_INTRO_DEFAULTS } from "@/lib/tenant-intro-
 import { compareModifierAssignments } from "@/lib/storefront-display.mjs";
 import { isSoldOutColumnUnavailable, isSoldOutToday } from "@/lib/store-hours.mjs";
 import { selectWithPickupColumns } from "@/lib/pickup-time.mjs";
+import { selectWithOptionalColumn } from "@/lib/optional-columns.mjs";
+import { photoUrl } from "@/lib/product-photo.mjs";
 
 export const runtime = "nodejs";
 
@@ -52,23 +54,24 @@ export async function GET(request: NextRequest) {
 
   const activeCategoryIds = (categories || []).map(category => category.id);
   type PublicProduct = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number };
-  let products: (PublicProduct & { sold_out_today: boolean })[] = [];
+  let products: (PublicProduct & { sold_out_today: boolean; photo_url: string | null })[] = [];
   if (activeCategoryIds.length) {
     const productQuery = (columns: string) => supabase.from("products")
       .select(columns)
       .eq("tenant_id", tenant.id).eq("is_available", true)
       .in("category_id", activeCategoryIds).order("sort_order").order("name");
     const baseColumns = "id,category_id,name,description,price,is_available,sort_order";
-    let { data, error } = await productQuery(baseColumns + ",sold_out_on")
-      .returns<(PublicProduct & { sold_out_on?: string | null })[]>();
+    type ProductRow = PublicProduct & { sold_out_on?: string | null; photo_path?: string | null };
+    let { data, error } = await selectWithOptionalColumn(
+      columns => productQuery(columns).returns<ProductRow[]>(), "photo_path", baseColumns + ",sold_out_on");
     if (error && isSoldOutColumnUnavailable(error)) {
       // Code can deploy before the sold-out migration; nothing is sold out yet then.
-      ({ data, error } = await productQuery(baseColumns).returns<(PublicProduct & { sold_out_on?: string | null })[]>());
+      ({ data, error } = await productQuery(baseColumns).returns<ProductRow[]>());
     }
     if (error) return NextResponse.json({ error: "菜單暫時無法讀取。" }, { status: 503 });
     const now = new Date();
-    products = (data || []).map(({ sold_out_on, ...product }) => ({
-      ...product, sold_out_today: isSoldOutToday(sold_out_on ?? null, now),
+    products = (data || []).map(({ sold_out_on, photo_path, ...product }) => ({
+      ...product, sold_out_today: isSoldOutToday(sold_out_on ?? null, now), photo_url: photoUrl(url, photo_path),
     }));
   }
 

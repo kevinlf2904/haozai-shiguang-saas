@@ -73,7 +73,7 @@ jobs:
           version: v2.stable
 
       - name: Start disposable local Supabase
-        run: supabase start -x realtime,storage-api,imgproxy,studio,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta
+        run: supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta
 
       - name: Reset isolated database and apply all migrations
         run: supabase db reset
@@ -138,6 +138,15 @@ jobs:
 
       - name: Run browser-based storefront and merchant workflow
         run: npm run test:e2e
+
+      - name: Keep phone-size screenshots for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-screenshots
+          path: phone-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Stop disposable Supabase
         if: always()
