@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { isMissingColumnError, TENANT_INTRO_DEFAULTS } from "@/lib/tenant-intro-columns";
 import { compareModifierAssignments } from "@/lib/storefront-display.mjs";
+import { isSoldOutColumnUnavailable, isSoldOutToday } from "@/lib/store-hours.mjs";
 
 export const runtime = "nodejs";
 
@@ -46,14 +47,25 @@ export async function GET(request: NextRequest) {
   }
 
   const activeCategoryIds = (categories || []).map(category => category.id);
-  let products: { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number }[] = [];
+  type PublicProduct = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number };
+  let products: (PublicProduct & { sold_out_today: boolean })[] = [];
   if (activeCategoryIds.length) {
-    const { data, error } = await supabase.from("products")
-      .select("id,category_id,name,description,price,is_available,sort_order")
+    const productQuery = (columns: string) => supabase.from("products")
+      .select(columns)
       .eq("tenant_id", tenant.id).eq("is_available", true)
       .in("category_id", activeCategoryIds).order("sort_order").order("name");
+    const baseColumns = "id,category_id,name,description,price,is_available,sort_order";
+    let { data, error } = await productQuery(baseColumns + ",sold_out_on")
+      .returns<(PublicProduct & { sold_out_on?: string | null })[]>();
+    if (error && isSoldOutColumnUnavailable(error)) {
+      // Code can deploy before the sold-out migration; nothing is sold out yet then.
+      ({ data, error } = await productQuery(baseColumns).returns<(PublicProduct & { sold_out_on?: string | null })[]>());
+    }
     if (error) return NextResponse.json({ error: "菜單暫時無法讀取。" }, { status: 503 });
-    products = data || [];
+    const now = new Date();
+    products = (data || []).map(({ sold_out_on, ...product }) => ({
+      ...product, sold_out_today: isSoldOutToday(sold_out_on ?? null, now),
+    }));
   }
 
   const productIds = products.map(product => product.id);

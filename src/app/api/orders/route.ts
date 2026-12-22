@@ -174,6 +174,7 @@ export async function POST(request: NextRequest) {
   if (error) {
     if (error.message.includes("store_unavailable")) return json("這間店目前暫停接單。", 404);
     if (error.message.includes("store_closed")) return json("目前不在店家營業時間或為公休日，暫時無法送出訂單。", 409);
+    if (error.message.includes("item_sold_out")) return json("購物車裡有餐點今天已售完，請移除後再送出。", 409);
     if (error.message.includes("item_unavailable_or_invalid")) return json("部分餐點已停售或資料有變動，請重新整理菜單。", 409);
     if (error.message.includes("modifier_selection_invalid")) return json("商品規格已變更或選擇不完整，請重新選擇規格。", 409);
     if (error.message.includes("order_rate_limited")) return json("送單次數過於頻繁，請 10 分鐘後再試。", 429);

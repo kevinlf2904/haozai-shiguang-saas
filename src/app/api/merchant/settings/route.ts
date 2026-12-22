@@ -96,3 +96,25 @@ export async function PUT(request: NextRequest) {
   }
   return NextResponse.json({ settings: data });
 }
+
+// One-tap pause/resume from the order screen. Only is_accepting_orders changes,
+// so hours, closed dates and prep time stay exactly as the owner saved them.
+export async function PATCH(request: NextRequest) {
+  const { supabase, userId, response } = await context();
+  if (response) return response;
+  if (!supabase || !userId) return fail("請先登入店家管理帳號。", 401);
+  let body: SettingsBody;
+  try { body = await request.json() as SettingsBody; } catch { return fail("請確認設定資料格式。", 400); }
+  if (typeof body.tenantId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.tenantId)) return fail("店家識別碼格式錯誤。", 400);
+  if (typeof body.isAcceptingOrders !== "boolean") return fail("接單狀態格式錯誤。", 400);
+  if (!(await canManage(supabase, userId, body.tenantId))) return fail("只有店家負責人或管理者可以暫停或恢復接單。", 403);
+  const { data, error } = await supabase.from("store_settings").upsert({
+    tenant_id: body.tenantId, is_accepting_orders: body.isAcceptingOrders, updated_at: new Date().toISOString(),
+  }, { onConflict: "tenant_id" })
+    .select("tenant_id,is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates,updated_at").single();
+  if (error) {
+    if (error.message === "tenant_not_active") return fail("店家通過平台審核後才能開始接單。", 409);
+    return fail("更新接單狀態失敗，請稍後再試。", 503);
+  }
+  return NextResponse.json({ settings: data });
+}

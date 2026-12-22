@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { liveMemberships } from "@/lib/merchant-tenants";
+import { isSoldOutColumnUnavailable, isSoldOutToday, taipeiDateString } from "@/lib/store-hours.mjs";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,7 @@ type CatalogBody = {
   categoryId?: unknown;
   sortOrder?: unknown;
   isAvailable?: unknown;
+  soldOutToday?: unknown;
   isActive?: unknown;
 };
 
@@ -54,14 +56,32 @@ export async function GET(request: NextRequest) {
     return fail("沒有這間店的管理權限。", 403);
   }
 
-  const [{ data: categories, error: categoryError }, { data: products, error: productError }] = await Promise.all([
+  type MerchantProduct = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number; created_at: string; sold_out_on?: string | null };
+  const baseColumns = "id,category_id,name,description,price,is_available,sort_order,created_at";
+  const productQuery = (columns: string) => supabase.from("products").select(columns)
+    .eq("tenant_id", tenantId).order("sort_order").order("name").returns<MerchantProduct[]>();
+  const [{ data: categories, error: categoryError }, productResult] = await Promise.all([
     supabase.from("categories").select("id,name,sort_order,is_active").eq("tenant_id", tenantId).order("sort_order").order("name"),
-    supabase.from("products").select("id,category_id,name,description,price,is_available,sort_order,created_at").eq("tenant_id", tenantId).order("sort_order").order("name"),
+    productQuery(baseColumns + ",sold_out_on"),
   ]);
+  let { data: products, error: productError } = productResult;
+  // Before the sold-out migration is applied the column is missing; keep the
+  // menu manageable and just hide the 今日售完 button.
+  let soldOutSupported = true;
+  if (productError && isSoldOutColumnUnavailable(productError)) {
+    soldOutSupported = false;
+    ({ data: products, error: productError } = await productQuery(baseColumns));
+  }
   if (categoryError || productError) return fail("無法讀取商品資料，請確認店家資料庫權限。", 403);
 
+  const now = new Date();
   const role = (memberships || []).find((membership) => membership.tenant_id === tenantId)?.role;
-  return NextResponse.json({ categories: categories || [], products: products || [], canManage: role === "owner" || role === "manager" }, {
+  return NextResponse.json({
+    categories: categories || [],
+    products: (products || []).map(({ sold_out_on, ...product }) => ({ ...product, sold_out_today: isSoldOutToday(sold_out_on ?? null, now) })),
+    soldOutSupported,
+    canManage: role === "owner" || role === "manager",
+  }, {
     headers: { "Cache-Control": "no-store" },
   });
 }
@@ -140,7 +160,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (body.kind === "product") {
-    const updates: { name?: string; description?: string; price?: number; category_id?: string; is_available?: boolean; sort_order?: number } = {};
+    const updates: { name?: string; description?: string; price?: number; category_id?: string; is_available?: boolean; sort_order?: number; sold_out_on?: string | null } = {};
     if (body.name !== undefined) {
       if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100) return fail("商品名稱需為 1 至 100 個字。", 400);
       updates.name = body.name.trim();
@@ -163,6 +183,11 @@ export async function PATCH(request: NextRequest) {
       if (typeof body.isAvailable !== "boolean") return fail("商品販售狀態格式錯誤。", 400);
       updates.is_available = body.isAvailable;
     }
+    if (body.soldOutToday !== undefined) {
+      if (typeof body.soldOutToday !== "boolean") return fail("今日售完狀態格式錯誤。", 400);
+      // The server decides "today" in Taipei time; the browser clock is not trusted.
+      updates.sold_out_on = body.soldOutToday ? taipeiDateString() : null;
+    }
     if (body.sortOrder !== undefined) {
       if (!Number.isInteger(body.sortOrder)) return fail("排序必須是整數。", 400);
       updates.sort_order = body.sortOrder as number;
@@ -171,7 +196,10 @@ export async function PATCH(request: NextRequest) {
     const { data, error } = await supabase.from("products").update(updates)
       .eq("id", body.id).eq("tenant_id", body.tenantId)
       .select("id,category_id,name,description,price,is_available,sort_order,created_at").maybeSingle();
-    if (error) return fail(error.code === "23505" ? "同一分類已有相同商品名稱。" : "更新商品失敗。", error.code === "23505" ? 409 : 400);
+    if (error) {
+      if (updates.sold_out_on !== undefined && isSoldOutColumnUnavailable(error)) return fail("今日售完功能還沒啟用（資料庫尚未更新），請稍後再試。", 503);
+      return fail(error.code === "23505" ? "同一分類已有相同商品名稱。" : "更新商品失敗。", error.code === "23505" ? 409 : 400);
+    }
     if (!data) return fail("找不到商品或沒有修改權限。", 404);
     return NextResponse.json({ product: data });
   }

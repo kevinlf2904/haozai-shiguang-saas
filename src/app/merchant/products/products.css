@@ -4,3 +4,4 @@
 
 /* Brand name stays on one line; nav wraps below it on narrow screens. */
 .merchant-products-header{flex-wrap:wrap;gap:10px}.merchant-products-brand{white-space:nowrap}
+.sold-out-today{color:#b5641f;font-weight:700}.product-card-actions{flex-wrap:wrap}.mark-sold-out,.clear-sold-out{border:0;border-radius:5px;padding:9px 11px;font-size:11px;font-weight:750;cursor:pointer}.mark-sold-out{background:#fdf1e3;color:#a35a17}.clear-sold-out{background:#edf4ed;color:#27614a}.mark-sold-out:disabled,.clear-sold-out:disabled{opacity:.5;cursor:wait}

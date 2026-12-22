@@ -29,6 +29,9 @@ export default function MerchantSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // The order screen can pause/resume on its own; only send this page's switch
+  // when the owner actually flipped it here, so an older tab cannot undo a pause.
+  const [acceptingTouched, setAcceptingTouched] = useState(false);
 
   const load = useCallback(async (target?: string) => {
     setError("");
@@ -46,6 +49,7 @@ export default function MerchantSettingsPage() {
       const data = await detail.json() as { settings?: Settings; error?: string };
       if (!detail.ok || !data.settings) throw new Error(data.error || "無法讀取營業設定。");
       setSettings({ ...defaultSettings, ...data.settings, weekly_hours: data.settings.weekly_hours || {}, closed_dates: data.settings.closed_dates || [] });
+      setAcceptingTouched(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "讀取營業設定失敗。"); }
     finally { setLoading(false); }
   }, [router, tenantId]);
@@ -81,9 +85,16 @@ export default function MerchantSettingsPage() {
   async function save() {
     setSaving(true); setError(""); setNotice("");
     try {
+      let isAcceptingOrders = settings.is_accepting_orders;
+      if (!acceptingTouched) {
+        const latest = await fetch("/api/merchant/settings?tenantId=" + encodeURIComponent(tenantId), { cache: "no-store" });
+        const latestData = await latest.json() as { settings?: Settings; error?: string };
+        if (!latest.ok || !latestData.settings) throw new Error(latestData.error || "無法確認目前接單狀態，請重新整理後再儲存。");
+        isAcceptingOrders = latestData.settings.is_accepting_orders;
+      }
       const response = await fetch("/api/merchant/settings", {
         method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenantId, isAcceptingOrders: settings.is_accepting_orders,
+        body: JSON.stringify({ tenantId, isAcceptingOrders,
           prepTimeMinutes: settings.prep_time_minutes, weeklyHours: settings.weekly_hours, closedDates: settings.closed_dates }),
       });
       const result = await response.json() as { error?: string };
@@ -114,7 +125,7 @@ export default function MerchantSettingsPage() {
     {notice && <p className="settings-notice" role="status">{notice}</p>}
     {loading ? <div className="settings-empty">正在載入…</div> : !tenantId ? <div className="settings-empty">目前帳號尚未加入任何店家。</div> : !canManage ? <div className="settings-empty">只有店家負責人及管理者可以修改營業設定。</div> : <>
       <section className="settings-card order-toggle-card"><div><h2>線上接單</h2><p>暫停接單會立即阻止新的顧客訂單，既有訂單不受影響。</p></div>
-        <button className={settings.is_accepting_orders ? "accepting" : "paused"} onClick={() => setSettings(s => ({ ...s, is_accepting_orders: !s.is_accepting_orders }))}>{settings.is_accepting_orders ? "接單中 · 點擊暫停" : "已暫停 · 點擊恢復"}</button></section>
+        <button className={settings.is_accepting_orders ? "accepting" : "paused"} onClick={() => { setAcceptingTouched(true); setSettings(s => ({ ...s, is_accepting_orders: !s.is_accepting_orders })); }}>{settings.is_accepting_orders ? "接單中 · 點擊暫停" : "已暫停 · 點擊恢復"}</button></section>
       <section className="settings-card"><div className="settings-heading"><h2>每週營業時間</h2><span>台灣時間 UTC+8 · 每日最多兩個時段</span></div>
         <div className="weekly-hours">{days.map(day => <div className="hours-day" key={day.key}><strong>{day.label}</strong><div className="hours-slots">
           {(settings.weekly_hours[day.key] || []).map((slot,index) => <div className="hours-slot" key={index}><input aria-label={day.label+"開始時間"} type="time" value={slot.open} onChange={event => setSlot(day.key,index,"open",event.target.value)} /><span>至</span><input aria-label={day.label+"結束時間"} type="time" value={slot.close} onChange={event => setSlot(day.key,index,"close",event.target.value)} /><button onClick={() => removeSlot(day.key,index)} aria-label="移除此時段">移除</button></div>)}
