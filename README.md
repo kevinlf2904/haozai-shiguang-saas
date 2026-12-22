@@ -37,6 +37,12 @@
 
 新店家可自行註冊（`/merchant/signup`），驗證 email 後送出開店申請，經平台管理員在 `/admin/applications` 審核通過才會對顧客公開。流程、資料庫設計與正式環境上線步驟見 [docs/merchant-self-signup.md](docs/merchant-self-signup.md)。
 
+## 店內點餐 QR Code
+
+- 店家後台「點餐 QR Code」（`/merchant/qr`，由「店家資料」進入）可列印櫃台海報（A4 一張）或各桌桌卡（A4 一頁四張），也可存成圖片。QR Code 由 `src/lib/qr-code.mjs` 在瀏覽器產生，不會把網址送到第三方服務，也不需要額外套件。
+- 印出的網址是「開啟後台時的網域」加 `/store/<slug>`；桌卡多帶 `?table=<桌號>`，顧客掃了會自動選內用並填好桌號，仍可修改。桌號只是預填，不是驗證，也不會存進資料庫。
+- **已印出的 QR Code 會跟著網址失效**：更改 Netlify 站名或店家 slug 後要重印。加上自訂網域時，只要不改站名並保留原本的 `*.netlify.app`，舊的仍可使用。請在正式網站上列印，不要用預覽網址（頁面會提醒）。
+
 ## 環境變數
 
 | 變數 | 用途 | 是否公開 |

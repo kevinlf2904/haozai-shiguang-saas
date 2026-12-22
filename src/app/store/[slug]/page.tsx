@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { shouldPollDocument, STOREFRONT_POLL_INTERVAL_MS } from "@/lib/polling-policy.mjs";
 import { LEGAL_PAGES_DRAFT } from "@/lib/legal";
+import { tableLabelFromSearch } from "@/lib/store-qr.mjs";
 import { isStoreOpenAt } from "@/lib/store-hours.mjs";
 import "./storefront.css";
 
@@ -66,6 +67,7 @@ export default function StorefrontPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [fulfillment, setFulfillment] = useState<"takeaway" | "dine_in">("takeaway");
   const [tableLabel, setTableLabel] = useState("");
+  const [scannedTable, setScannedTable] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [note, setNote] = useState("");
@@ -90,6 +92,15 @@ export default function StorefrontPage() {
   useEffect(() => {
     const savedKey = window.sessionStorage.getItem("haoshiguang_checkout_idempotency:" + params.slug);
     if (savedKey) setIdempotencyKey(savedKey);
+  }, [params.slug]);
+
+  // A table's printed QR Code opens this page with ?table=…: start as a dine-in order for it.
+  useEffect(() => {
+    const label = tableLabelFromSearch(window.location.search);
+    if (!label) return;
+    setScannedTable(label);
+    setTableLabel(label);
+    setFulfillment("dine_in");
   }, [params.slug]);
 
   useEffect(() => {
@@ -247,6 +258,7 @@ export default function StorefrontPage() {
   return <main className="order-shell">
     <header className="store-header"><Link className="store-brand" href="/">好在有食光</Link><span className="store-header-note">線上點餐 · PICK UP SOMETHING GOOD</span><button className="cart-mobile" onClick={() => setShowCart(!showCart)} aria-label="開啟購物車">購物車 <b>{count}</b></button></header>
     <section className="store-hero"><div className="store-hero-copy"><span className="eyebrow">{tenant?.area_label?.trim() || "線上點餐 · 到店取餐"}</span><h1>{tenant?.name || "好在有食光店家"}</h1><p>{tenant?.tagline?.trim() || "線上選好餐點，送出後到店取餐、現場付款。"}</p><div className="store-meta"><span>⌖ {tenant?.address || "店家地址尚未設定"}</span>{tenant?.phone && <a href={"tel:" + tenant.phone}>☎ {tenant.phone}</a>}</div><div className={"store-order-status " + (settingsLoading ? "loading" : isOpenNow ? "open" : "closed")} role="status">{settingsLoading ? "正在確認營業狀態…" : settingsError ? "營業資訊暫時無法讀取" : isOpenNow ? "線上接單中 · 預計備餐 " + (storeSettings?.prep_time_minutes ?? 20) + " 分鐘" : "目前暫停線上接單"}</div></div><div className="hero-stamp"><span>好在有食光</span><b>GOOD<br/>FOOD<br/>GOOD DAY</b></div></section>
+    {scannedTable && fulfillment === "dine_in" && tableLabel === scannedTable && <p className="store-table-note"><strong>內用 · 桌號 {scannedTable}</strong><span>已幫您填好桌號，換桌或改外帶請在訂單明細修改。</span></p>}
     <div className="store-layout">
       <section className="menu-section"><div className="section-heading"><div><span className="eyebrow">OUR MENU</span><h2>今天想吃點什麼？</h2></div><span className="menu-count">{menuItems.length} 道好味道</span></div>
         <nav className="category-tabs" aria-label="菜單分類">{categories.map(category=><button key={category.id} className={activeCategory===category.id?"active":""} onClick={()=>setActiveCategory(category.id)}>{category.name}</button>)}</nav>

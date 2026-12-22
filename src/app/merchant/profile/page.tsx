@@ -95,6 +95,7 @@ export default function MerchantProfilePage() {
         <Link href="/merchant/orders">訂單管理</Link>
         <Link href="/merchant/products">商品管理</Link>
         <Link href="/merchant/settings">營業設定</Link>
+        <Link href="/merchant/qr">點餐 QR Code</Link>
         <Link href="/merchant/members">會員管理</Link>
         <button onClick={signOut}>登出</button>
       </nav>
@@ -107,7 +108,7 @@ export default function MerchantProfilePage() {
           {memberships.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}
         </select>
       </label>}
-      {profile && <small>店舖網址識別：{profile.slug}（不可在此變更）</small>}
+      {profile && <small>店舖網址識別：{profile.slug}（不可在此變更）。<Link href="/merchant/qr">列印店內點餐 QR Code →</Link></small>}
     </section>
     {error && <p className="profile-error" role="alert">{error}</p>}
     {notice && <p className="profile-notice" role="status">{notice}</p>}
