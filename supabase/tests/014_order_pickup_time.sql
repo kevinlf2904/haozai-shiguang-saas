@@ -54,6 +54,10 @@ begin
      or private.is_pickup_time_allowed(v_off, '2026-12-26 23:50+08', '2026-12-27 00:15+08') then
     raise exception 'pickup_rule_failed: store without configured hours';
   end if;
+  v_off.weekly_hours := '{"mon":[{"open":"25:99","close":"late"}]}';
+  if private.is_pickup_time_allowed(v_off, '2026-12-21 14:00+08', '2026-12-21 14:30+08') then
+    raise exception 'pickup_rule_failed: unreadable hours must count as closed';
+  end if;
 
   if has_function_privilege('anon', 'private.is_pickup_time_allowed(public.store_settings,timestamptz,timestamptz)', 'EXECUTE')
      or has_function_privilege('authenticated', 'private.is_pickup_time_allowed(public.store_settings,timestamptz,timestamptz)', 'EXECUTE') then

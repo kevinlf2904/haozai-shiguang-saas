@@ -4,6 +4,7 @@ import { getTrustedClientIp } from "../../../lib/trusted-client-ip.mjs";
 import { normalizePhoneNumber } from "../../../lib/phone-normalization.mjs";
 import { deriveTrackingToken, hashTrackingToken, loadTrackingKeyRing } from "../../../lib/order-tracking-crypto.mjs";
 import { NOTIFY_DEADLINE_MS, notifyNewOrder, sendOpsAlert, settleWithin } from "../../../lib/push-notify.mjs";
+import { isPickupTimestamp } from "../../../lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 
@@ -43,8 +44,6 @@ async function alertOrderFailure(
     supabase,
   }), NOTIFY_DEADLINE_MS);
 }
-// A pickup time of today in Taipei, exactly as offered by pickupTimeOptions().
-const pickupAtPattern = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:00\+08:00$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function keyedHash(value: string, secret: string) {
@@ -79,9 +78,7 @@ export async function POST(request: NextRequest) {
   if (typeof body.note === "string" && body.note.length > 500) return json("備註不可超過 500 字。", 400);
   let pickupAt: string | null = null;
   if (body.pickupAt !== undefined && body.pickupAt !== null) {
-    if (typeof body.pickupAt !== "string" || !pickupAtPattern.test(body.pickupAt) || Number.isNaN(Date.parse(body.pickupAt))) {
-      return json("取餐時間格式錯誤，請重新選擇。", 400);
-    }
+    if (!isPickupTimestamp(body.pickupAt)) return json("取餐時間格式錯誤，請重新選擇。", 400);
     // Dine-in orders have no pickup time.
     if (body.fulfillment === "takeaway") pickupAt = body.pickupAt;
   }

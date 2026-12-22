@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  formatPickupTime, isPickupColumnUnavailable, isPickupTimeAllowed, pickupTimeOptions, selectWithPickupColumns, sortOrdersByDueTime,
+  formatPickupTime, isPickupColumnUnavailable, isPickupTimeAllowed, isPickupTimestamp, pickupTimeOptions, selectWithPickupColumns, sortOrdersByDueTime,
 } from "../../src/lib/pickup-time.mjs";
 
 const laozhang = {
@@ -50,6 +50,21 @@ test("the grace period never opens the kitchen early or changes the day", () => 
   assert.equal(isPickupTimeAllowed(laozhang, "2026-12-21T15:00:00+08:00", taipei("2026-12-21T14:00:00")), false);
   assert.equal(isPickupTimeAllowed(laozhang, "2026-12-22T12:00:00+08:00", taipei("2026-12-21T14:00:00")), false);
   assert.equal(isPickupTimeAllowed(laozhang, "2026-12-21T12:07:00+08:00", taipei("2026-12-21T11:30:00")), false);
+});
+
+test("only real moments in the offered format are accepted from the browser", () => {
+  assert.equal(isPickupTimestamp("2026-12-21T17:30:00+08:00"), true);
+  assert.equal(isPickupTimestamp("2028-02-29T00:00:00+08:00"), true);
+  for (const value of ["2026-02-30T12:00:00+08:00", "2026-02-29T12:00:00+08:00", "2026-13-01T12:00:00+08:00",
+    "2026-12-21T24:00:00+08:00", "2026-12-21T17:30:00Z", "2026-12-21T17:30:30+08:00", "17:30", "", null, 0]) {
+    assert.equal(isPickupTimestamp(value), false, String(value));
+  }
+});
+
+test("every offered time is one the server accepts", () => {
+  for (const option of pickupTimeOptions({ ...laozhang, weekly_hours: {} }, taipei("2026-12-26T00:00:00"))) {
+    assert.equal(isPickupTimestamp(option.value), true, option.value);
+  }
 });
 
 test("pickup times are shown in Taipei time", () => {

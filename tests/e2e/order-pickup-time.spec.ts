@@ -50,6 +50,7 @@ test("外帶顧客選取餐時間 → 資料庫再檢查 → 查詢頁與接單�
   expect(past.status()).toBe(409);
   expect((await past.json()).error).toContain("取餐時間");
   expect((await attempt("12:00", "dddddddd-dddd-4ddd-8ddd-ddddddddddd2")).status()).toBe(400);
+  expect((await attempt("2026-02-30T12:00:00+08:00", "dddddddd-dddd-4ddd-8ddd-ddddddddddd4")).status()).toBe(400);
 
   await page.goto("/store/laozhang");
   await page.getByRole("button", { name: "飯類", exact: true }).click();
@@ -133,4 +134,18 @@ test("外帶顧客選取餐時間 → 資料庫再檢查 → 查詢頁與接單�
   await page.reload();
   await expect(page.getByRole("button", { name: /目前依出餐順序/ })).toBeVisible();
   await expect(cards.first()).toContainText(customers.scheduled);
+
+  // The owner can turn the choice off, and customers no longer see it.
+  await page.goto("/merchant/settings");
+  const interval = page.getByLabel("外帶取餐時間");
+  await expect(interval).toHaveValue("15");
+  await interval.selectOption({ label: "不開放客人選時間" });
+  await page.getByRole("button", { name: "儲存營業設定" }).click();
+  await expect(page.getByText("營業設定已儲存")).toBeVisible();
+  await expect(interval).toHaveValue("");
+  const { data: off } = await admin.from("store_settings").select("pickup_interval_minutes").eq("tenant_id", tenant!.id).single();
+  expect(off!.pickup_interval_minutes).toBeNull();
+  await page.goto("/store/laozhang");
+  await expect(page.getByText(/線上接單中/)).toBeVisible();
+  await expect(page.getByLabel("取餐時間")).toHaveCount(0);
 });

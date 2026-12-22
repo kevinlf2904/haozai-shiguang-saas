@@ -18,6 +18,20 @@ const DAY_MINUTES = 24 * 60;
  */
 export const PICKUP_GRACE_MINUTES = 5;
 
+/** Spacings a store can choose; the check on store_settings.pickup_interval_minutes allows the same. */
+export const PICKUP_INTERVALS = Object.freeze([10, 15, 20, 30]);
+
+/**
+ * True for a real moment written the way pickupTimeOptions() offers it. Date.parse
+ * alone turns 30 February into 2 March, which the database would then refuse as
+ * an unexpected error.
+ */
+export function isPickupTimestamp(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:00\+08:00$/.test(value)) return false;
+  const at = Date.parse(value);
+  return !Number.isNaN(at) && new Date(at + 8 * 60 * MINUTE_MS).toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
 const timeFormatter = new Intl.DateTimeFormat("en-GB", {
   timeZone: STORE_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });

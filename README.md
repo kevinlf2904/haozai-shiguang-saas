@@ -70,9 +70,10 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 
 - 外帶顧客結帳時可選「盡快」（預設）或當天的取餐時間；內用不選時間。只接受當天，營業時間外仍不能下單。
 - 可選時間的規則寫在 `src/lib/pickup-time.mjs`，資料庫 `private.is_pickup_time_allowed` 以同一套規則再檢查一次，**修改時兩邊要一起改**：每 15 分鐘一格、不早於「現在＋備餐時間」、不早於「該時段開店＋備餐時間」、在營業時段內且早於打烊。選好後有 5 分鐘寬限可填完資料。
-- `store_settings.pickup_interval_minutes` 是間隔（10／15／20／30），設為 `NULL` 就關閉這家店的取餐時間選擇。目前沒有後台畫面可調。
+- `store_settings.pickup_interval_minutes` 是間隔（10／15／20／30），設為 `NULL` 就關閉這家店的取餐時間選擇。店家在「營業設定」的「外帶取餐時間」自己調整；新店家與既有店家預設都是開放、15 分鐘一格。
 - `orders.requested_pickup_at` 是顧客選的時間（`NULL` 為盡快），`orders.due_at` 是應出餐時間；接單頁「依出餐順序排列」先列待接單，再依 `due_at` 排製作中的單，選擇記在該裝置。
 - Migration `20261222000200_order_pickup_time.sql` 未套用前，程式會自動退回舊欄位，點餐、接單與訂單查詢照常運作，只是不顯示取餐時間。
+- 要停用時，在「營業設定」選「不開放」即可，不必動資料庫。若一定要退回舊的下單函式：先把所有店家的 `pickup_interval_minutes` 設為 `NULL`，再於同一個交易內 `drop function` 12 個參數的 `create_public_order`，並重新執行 `20261222000100_product_sold_out_today.sql`（可重複執行，會重建 11 個參數的版本與權限）。新增的欄位保留即可。
 
 ## 資料保留排程
 

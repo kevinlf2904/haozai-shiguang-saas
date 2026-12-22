@@ -3,6 +3,8 @@ import type { ScheduleSettings } from "./store-hours.mjs";
 export type PickupSettings = ScheduleSettings & { prep_time_minutes: number; pickup_interval_minutes?: number | null };
 export type PickupOption = { value: string; label: string };
 export const PICKUP_GRACE_MINUTES: number;
+export const PICKUP_INTERVALS: readonly number[];
+export function isPickupTimestamp(value: unknown): value is string;
 export function formatPickupTime(value: string | null | undefined): string;
 export function pickupTimeOptions(settings: PickupSettings | null | undefined, now?: Date): PickupOption[];
 export function isPickupTimeAllowed(settings: PickupSettings | null | undefined, value: string, now?: Date): boolean;

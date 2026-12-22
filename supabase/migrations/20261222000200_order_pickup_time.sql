@@ -57,6 +57,9 @@ begin
     where v_pickup >= v_today + (slot ->> 'open')::time + v_prep
       and v_pickup < v_today + (slot ->> 'close')::time
   );
+-- Unreadable hours count as closed, as in public.is_within_business_slots.
+exception when others then
+  return false;
 end;
 $$;
 

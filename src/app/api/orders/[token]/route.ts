@@ -46,7 +46,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ to
   const orderId = access.order_id;
   const { data: order, error: orderError } = await selectWithPickupColumns(
     columns => supabase.from("orders").select(columns).eq("id", orderId).maybeSingle(),
-    "requested_pickup_at",
+    "requested_pickup_at,due_at",
     "id,order_number,status,payment_status,total,fulfillment,table_label,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))",
   );
 
