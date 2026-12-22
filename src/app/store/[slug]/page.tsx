@@ -242,7 +242,7 @@ export default function StorefrontPage() {
     if (settled) {
       sentMark.current = null;
       setUnconfirmed(null);
-      setCheckoutError("剛才那筆訂單已經在另一個分頁處理好了。");
+      setCheckoutError("剛才那筆訂單已經在另一個分頁處理。購物車裡如果還有餐點，就是還沒送出。");
     }
     setInterrupted(hasUnansweredOrder(params.slug));
     const text = readStored(savedCartKey(params.slug));
