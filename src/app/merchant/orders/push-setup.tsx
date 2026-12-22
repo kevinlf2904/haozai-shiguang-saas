@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  canUsePush, currentPushSubscription, ensurePushSubscription, isDeviceListed, isIos, isStandalone, rememberStorePush, savePushSubscription, wantsStorePush,
+} from "@/lib/browser-push";
 
 type PushState =
   | "loading"
@@ -12,34 +15,7 @@ type PushState =
   | "on"
   | "error";
 
-function base64UrlToUint8Array(value: string) {
-  const padded = (value + "=".repeat((4 - (value.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(padded);
-  return Uint8Array.from(raw, character => character.charCodeAt(0));
-}
-
-function isIos() {
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-}
-
-function isStandalone() {
-  return window.matchMedia?.("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
-}
-
-async function saveSubscription(subscription: PushSubscription) {
-  const json = subscription.toJSON();
-  const response = await fetch("/api/merchant/push", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
-  });
-  if (!response.ok) {
-    const result = await response.json().catch(() => ({})) as { error?: string };
-    throw new Error(result.error || "無法儲存推播設定。");
-  }
-}
+const saveSubscription = (subscription: PushSubscription) => savePushSubscription("/api/merchant/push", subscription);
 
 /**
  * Lets a merchant turn on Web Push for this device, so new orders arrive even
@@ -53,27 +29,28 @@ export default function PushSetup() {
   const [opsAlerts, setOpsAlerts] = useState(false);
 
   const refresh = useCallback(async () => {
-    const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    if (!supported) {
+    if (!canUsePush()) {
       setState(isIos() && !isStandalone() ? "ios-needs-home-screen" : "unsupported");
       return;
     }
     try {
       const response = await fetch("/api/merchant/push", { cache: "no-store" });
-      const result = await response.json() as { configured?: boolean; publicKey?: string | null; receivesOpsAlerts?: boolean };
-      if (!response.ok || !result.configured || !result.publicKey) { setState("not-configured"); return; }
+      const result = await response.json() as { configured?: boolean; publicKey?: string | null; receivesOpsAlerts?: boolean; devices?: string[]; error?: string };
+      if (!response.ok) { setState("error"); return; }
+      if (!result.configured || !result.publicKey) { setState("not-configured"); return; }
       setPublicKey(result.publicKey);
       setOpsAlerts(Boolean(result.receivesOpsAlerts));
-      if (Notification.permission === "denied") { setState("denied"); return; }
-      const registration = await navigator.serviceWorker.getRegistration("/");
-      const subscription = await registration?.pushManager.getSubscription();
-      if (subscription && Notification.permission === "granted") {
-        // Re-save quietly so the server keeps this device even if its record was removed.
-        await saveSubscription(subscription).catch(() => {});
-        setState("on");
-      } else {
-        setState("off");
-      }
+      if (Notification.permission === "denied") { rememberStorePush(false); setState("denied"); return; }
+      const subscription = Notification.permission === "granted" ? await currentPushSubscription() : null;
+      const listed = await isDeviceListed(result.devices);
+      const wanted = Boolean(subscription) && (listed || wantsStorePush());
+      rememberStorePush(wanted);
+      // Save it again, so it keeps working after the server dropped the record, the
+      // browser changed the address or somebody else signed in here.
+      const refused = subscription && wanted
+        ? await saveSubscription(subscription).then(() => "", cause => cause instanceof Error ? cause.message : "無法儲存推播設定。") : "";
+      if (refused && !listed) { setMessage(refused); setState("error"); return; }
+      setState(wanted ? "on" : "off");
     } catch {
       setState("error");
     }
@@ -87,14 +64,8 @@ export default function PushSetup() {
     try {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") { setState(permission === "denied" ? "denied" : "off"); return; }
-      const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-      await navigator.serviceWorker.ready;
-      const existing = await registration.pushManager.getSubscription();
-      const subscription = existing || await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: base64UrlToUint8Array(publicKey),
-      });
-      await saveSubscription(subscription);
+      await saveSubscription(await ensurePushSubscription(publicKey));
+      rememberStorePush(true);
       setState("on");
       setMessage("已開啟。可以按「傳送測試通知」確認這台裝置收得到。");
     } catch (error) {
@@ -108,16 +79,18 @@ export default function PushSetup() {
     setBusy(true);
     setMessage("");
     try {
-      const registration = await navigator.serviceWorker.getRegistration("/");
-      const subscription = await registration?.pushManager.getSubscription();
+      const subscription = await currentPushSubscription();
       if (subscription) {
         await fetch("/api/merchant/push", {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ endpoint: subscription.endpoint }),
         });
+        // Certain to stop, and turning it on again starts afresh. It also ends a ready
+        // notification this device may be waiting for as a customer.
         await subscription.unsubscribe();
       }
+      rememberStorePush(false);
       setState("off");
       setMessage("這台裝置已關閉推播。");
     } catch {
@@ -164,10 +137,9 @@ export default function PushSetup() {
         {state === "off" && <button type="button" className="order-alert-toggle" disabled={busy} onClick={() => void enable()}>
           {busy ? "開啟中…" : "開啟手機推播"}
         </button>}
-        {state === "on" && <>
-          <button type="button" className="order-alert-toggle" disabled={busy} onClick={() => void sendTest()}>傳送測試通知</button>
-          <button type="button" className="order-alert-toggle enabled" disabled={busy} onClick={() => void disable()}>關閉這台裝置的推播</button>
-        </>}
+        {state === "on" && <button type="button" className="order-alert-toggle" disabled={busy} onClick={() => void sendTest()}>傳送測試通知</button>}
+        {/* After a refused save it may still be on for whoever used this device before. */}
+        {(state === "on" || (state === "error" && message)) && <button type="button" className="order-alert-toggle enabled" disabled={busy} onClick={() => void disable()}>關閉這台裝置的推播</button>}
       </div>
     </section>
   );

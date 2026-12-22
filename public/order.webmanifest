@@ -1,0 +1,14 @@
+{
+  "name": "好在有食光",
+  "short_name": "好在有食光",
+  "description": "查看訂單進度，餐點好了收到通知",
+  "lang": "zh-Hant",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fff8f0",
+  "theme_color": "#194b3d",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

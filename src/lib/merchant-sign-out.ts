@@ -1,5 +1,6 @@
 "use client";
 
+import { rememberStorePush } from "@/lib/browser-push";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 /**
@@ -8,6 +9,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
  * Push cleanup is best-effort and never blocks signing out.
  */
 export async function signOutMerchant() {
+  rememberStorePush(false);
   try {
     if ("serviceWorker" in navigator) {
       const registration = await navigator.serviceWorker.getRegistration("/");

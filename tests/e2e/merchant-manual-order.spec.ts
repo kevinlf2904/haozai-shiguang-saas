@@ -66,6 +66,7 @@ test("店家輸入電話訂單：暫停接單時也能加、直接已接單、�
   await dialog.getByText("大碗").click();
   await dialog.getByRole("button", { name: "加入訂單" }).click();
   await page.getByRole("button", { name: "電話點餐" }).click();
+  await page.getByLabel("貢丸湯的備註").fill("不要芹菜");
   await page.getByLabel("稱呼（選填）").fill(names[0]);
   await page.getByLabel("已經收款").check();
   const total = rice.price * 2 + soup.price + 15;
@@ -106,6 +107,7 @@ test("店家輸入電話訂單：暫停接單時也能加、直接已接單、�
   const card = page.locator(".merchant-order-card").filter({ hasText: names[0] });
   await expect(card.locator(".order-source")).toHaveText("電話");
   await expect(card.locator(".order-status")).toHaveText("已接單");
+  await expect(card.locator(".order-item-note")).toHaveText("備註：不要芹菜");
   await expect(card.locator('a[href^="tel:"]')).toHaveCount(0);
   await expect(card.getByRole("button", { name: "開始製作" })).toBeVisible();
   await phoneScreenshot(page, "store-orders");

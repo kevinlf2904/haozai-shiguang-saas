@@ -10,9 +10,10 @@ import { isStoreOpenAt } from "@/lib/store-hours.mjs";
 import { formatPickupTime, isPickupTimeAllowed, pickupTimeOptions } from "@/lib/pickup-time.mjs";
 import {
   addToCart, CART_MAX_AGE_MS, LAST_ORDER_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, pruneSavedCart, rebuildCart, rebuildNotice, refreshCart,
-  selectionsAreValid, selectionSummary, serializeCart, type CartLine, type CartSelection, type MenuItem, type ModifierGroup, type SavedLine,
+  selectionsAreValid, selectionSummary, serializeCart, setLineNote, splitLine, type CartLine, type CartSelection, type MenuItem, type ModifierGroup, type SavedLine,
 } from "@/lib/cart.mjs";
 import { readStored, writeStored } from "@/lib/browser-storage";
+import LineNote from "@/app/_components/line-note";
 import ModifierDialog from "@/app/_components/modifier-dialog";
 import "./storefront.css";
 
@@ -71,6 +72,8 @@ export default function StorefrontPage() {
   const locked = submitting || unconfirmed !== null;
   const [checkoutError, setCheckoutError] = useState("");
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(null);
+  // False until the database can store a note for each dish.
+  const [itemNotes, setItemNotes] = useState(false);
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsError, setSettingsError] = useState(false);
@@ -139,7 +142,7 @@ export default function StorefrontPage() {
         const response = await fetch("/api/store-settings?slug=" + encodeURIComponent(params.slug), { cache: "no-store" });
         const result = await response.json() as {
           tenant?: StoreTenant; settings?: StoreSettings; categories?: StoreCategory[]; products?: Omit<MenuItem, "modifierGroups">[];
-          modifierGroupsByProduct?: Record<string, ModifierGroup[]>;
+          modifierGroupsByProduct?: Record<string, ModifierGroup[]>; itemNotes?: boolean;
         };
         if (!response.ok || !result.settings || !result.tenant) throw new Error("storefront_unavailable");
         if (!active) return;
@@ -149,6 +152,7 @@ export default function StorefrontPage() {
         }));
         setTenant(result.tenant);
         setStoreSettings(result.settings);
+        setItemNotes(Boolean(result.itemNotes));
         setCategories(nextCategories);
         setMenuItems(nextProducts);
         // Keep an open options dialog in step with the latest menu (e.g. a dish just sold out).
@@ -216,7 +220,7 @@ export default function StorefrontPage() {
 
   /**
    * The customer's own change: shown, and kept through a reload. Name, phone, table
-   * and note are never saved. Written here rather than in an effect, so it also
+   * and the note for the whole order are never saved. Written here rather than in an effect, so it also
    * happens when the customer has already left the page.
    */
   function changeCart(lines: CartLine[]) {
@@ -387,6 +391,11 @@ export default function StorefrontPage() {
     changeCart(cart.map(line => line.key === key ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + delta) } : line).filter(line => line.quantity > 0));
   }
 
+  function editLine(lines: CartLine[]) {
+    invalidateCheckoutAttempt();
+    changeCart(lines);
+  }
+
   if (settingsError && !tenant) return <main className="order-shell"><section className="store-option-note"><strong>店家資訊暫時無法讀取</strong><span>請稍後重新整理頁面。</span></section></main>;
 
   return <main className="order-shell">
@@ -397,18 +406,18 @@ export default function StorefrontPage() {
     {cartNotice&&<p className="cart-notice" role="status"><span>{cartNotice}</span><button type="button" onClick={()=>setCartNotice("")}>知道了</button></p>}
     <div className="store-layout">
       <section className="menu-section"><div className="section-heading"><div><span className="eyebrow">OUR MENU</span><h2>今天想吃點什麼？</h2></div><span className="menu-count">{menuItems.length} 道好味道</span></div>
-        {showReorder&&<section className="store-reorder" aria-label="再點一次"><div><strong>再點一次上次的餐點</strong><p>{lastOrder.map(line=>line.name+" ×"+line.quantity).join("、")}</p>{reorder.lines.length===0&&<p>這些餐點今天都沒有供應。</p>}<button type="button" className="store-reorder-forget" onClick={forgetLastOrder}>清除紀錄</button></div><button type="button" className="store-reorder-add" disabled={!isOpenNow||settingsLoading||reorder.lines.length===0} onClick={orderAgain}>再點一次</button></section>}
+        {showReorder&&<section className="store-reorder" aria-label="再點一次"><div><strong>再點一次上次的餐點</strong><p>{lastOrder.map(line=>line.name+" ×"+line.quantity+(line.note?"（"+line.note+"）":"")).join("、")}</p>{reorder.lines.length===0&&<p>這些餐點今天都沒有供應。</p>}<button type="button" className="store-reorder-forget" onClick={forgetLastOrder}>清除紀錄</button></div><button type="button" className="store-reorder-add" disabled={!isOpenNow||settingsLoading||reorder.lines.length===0} onClick={orderAgain}>再點一次</button></section>}
         <nav className="category-tabs" aria-label="菜單分類">{categories.map(category=><button key={category.id} className={activeCategory===category.id?"active":""} onClick={()=>setActiveCategory(category.id)}>{category.name}</button>)}</nav>
         <div className="menu-grid">{visibleItems.map(item=><article className={"menu-card"+(item.sold_out_today?" is-sold-out":"")} key={item.id}><DishArt photoUrl={item.photo_url} category={activeCategoryName}/><div className="dish-info"><div className="dish-title-row"><h3>{item.name}</h3><strong>{money(item.price)}</strong></div>{item.description?<p>{item.description}</p>:<p className="dish-subtle">店家每日新鮮製作</p>}{item.modifierGroups.length>0&&!item.sold_out_today&&<small className="modifier-hint">{item.modifierGroups.length} 組規格可選</small>}{item.sold_out_today?<span className="sold-out-badge" role="status">今日售完</span>:<button className="add-button" onClick={()=>add(item)} disabled={!isOpenNow||settingsLoading||locked} aria-label={"加入"+item.name}>＋ {item.modifierGroups.length?"選規格":"加入"}</button>}</div></article>)}</div>
       </section>
       <aside ref={cartPanelRef} className={"cart-panel "+(showCart?"cart-open":"")}><div className="cart-heading"><div><span className="eyebrow">YOUR ORDER</span><h2>訂單明細</h2></div><span className="cart-count">{count} 件</span></div>
-        {cart.length===0?<div className="empty-cart"><span>🥣</span><strong>購物車還是空的</strong><p>選幾道喜歡的餐點，開始今天的美味。</p></div>:<div className="cart-lines">{cart.map(line=><div className="cart-line" key={line.key}><div className="cart-line-main"><strong>{line.item.name}</strong><span>{money(line.unitPrice)} / 份</span>{selectionSummary(line.item,line.selections)&&<small>{selectionSummary(line.item,line.selections)}</small>}{unconfirmed?null:line.soldOut?<small className="cart-invalid">今日已售完，請移除</small>:line.invalid&&<small className="cart-invalid">規格已更新，請重新選擇</small>}</div><div className="quantity-control"><button onClick={()=>changeQuantity(line.key,-1)} disabled={locked} aria-label={"減少"+line.item.name}>−</button><b>{line.quantity}</b><button onClick={()=>changeQuantity(line.key,1)} disabled={line.soldOut||locked||line.quantity>=MAX_QUANTITY} aria-label={"增加"+line.item.name}>＋</button></div></div>)}</div>}
+        {cart.length===0?<div className="empty-cart"><span>🥣</span><strong>購物車還是空的</strong><p>選幾道喜歡的餐點，開始今天的美味。</p></div>:<div className="cart-lines">{cart.map(line=><div className="cart-line" key={line.key}><div className="cart-line-main"><strong>{line.item.name}</strong><span>{money(line.unitPrice)} / 份</span>{selectionSummary(line.item,line.selections)&&<small>{selectionSummary(line.item,line.selections)}</small>}{unconfirmed?null:line.soldOut?<small className="cart-invalid">今日已售完，請移除</small>:line.invalid&&<small className="cart-invalid">規格已更新，請重新選擇</small>}{(itemNotes||line.note)&&<LineNote line={line} lineCount={cart.length} disabled={locked} onChange={value=>editLine(setLineNote(cart,line.key,value))} onSplit={()=>editLine(splitLine(cart,line.key))}/>}</div><div className="quantity-control"><button onClick={()=>changeQuantity(line.key,-1)} disabled={locked} aria-label={"減少"+line.item.name}>−</button><b>{line.quantity}</b><button onClick={()=>changeQuantity(line.key,1)} disabled={line.soldOut||locked||line.quantity>=MAX_QUANTITY} aria-label={"增加"+line.item.name}>＋</button></div></div>)}</div>}
         <fieldset className="cart-form" disabled={locked}><label className="field-label">取餐方式</label><div className="fulfillment-switch"><button className={fulfillment==="takeaway"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("takeaway");}}>外帶</button><button className={fulfillment==="dine_in"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("dine_in");}}>內用</button></div>
           {fulfillment==="dine_in"&&<label className="field-label">桌號<input value={tableLabel} onChange={e=>{invalidateCheckoutAttempt();setTableLabel(e.target.value);}} placeholder="請輸入桌號"/></label>}
           {fulfillment==="takeaway"&&(pickupOptions.length>0||pickupAt!=="")&&<label className="field-label">取餐時間<select value={pickupAt} aria-invalid={pickupUnavailable} onChange={e=>{invalidateCheckoutAttempt();setCheckoutError("");setPickupAt(e.target.value);}}><option value="">盡快（約 {storeSettings?.prep_time_minutes??20} 分鐘）</option>{pickupAt!==""&&!pickupOptions.some(option=>option.value===pickupAt)&&<option value={pickupAt}>{formatPickupTime(pickupAt)}{pickupUnavailable?"（已無法選擇）":""}</option>}{pickupOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>{pickupUnavailable&&<small className="cart-invalid">這個時間已無法選擇，請重新選擇</small>}</label>}
           <label className="field-label">稱呼<input value={customerName} onChange={e=>{invalidateCheckoutAttempt();setCustomerName(e.target.value);}} placeholder="怎麼稱呼您？"/></label>
           <label className="field-label">聯絡電話<input value={customerPhone} onChange={e=>{invalidateCheckoutAttempt();setCustomerPhone(e.target.value);}} inputMode="tel" placeholder="方便店家聯絡"/></label>
-          <label className="field-label">備註（選填）<textarea value={note} onChange={e=>{invalidateCheckoutAttempt();setNote(e.target.value);}} placeholder="例如：不要香菜、餐具不用..." rows={2}/></label>
+          <label className="field-label">{itemNotes?"整張訂單的備註（選填）":"備註（選填）"}<textarea value={note} onChange={e=>{invalidateCheckoutAttempt();setNote(e.target.value);}} placeholder={itemNotes?"例如：餐具不用、請分開裝":"例如：不要香菜、餐具不用..."} rows={2}/></label>
         </fieldset>
         <div className="cart-total"><span>商品小計</span><strong>{money(subtotal)}</strong></div>
         {confirmedOrder?<div className="checkout-result" role="status"><strong>訂單已建立</strong><b>訂單編號 #{confirmedOrder.order_number}</b><span>應付金額 {money(confirmedOrder.total)}</span>{confirmedOrder.requested_pickup_at&&<p className="checkout-pickup">取餐時間 {formatPickupTime(confirmedOrder.requested_pickup_at)}</p>}<small>目前僅支援現場付款。請使用下方專屬連結查看訂單進度。</small><Link className="track-order-link" href={"/order/"+confirmedOrder.tracking_token}>查看訂單進度 →</Link><button onClick={()=>setConfirmedOrder(null)}>繼續點餐</button></div>:<><button className="checkout-button" onClick={submitOrder} disabled={submitting||(!unconfirmed&&(interrupted||settingsLoading||settingsError||!isOpenNow||cart.length===0||cart.some(line=>line.invalid)))}>{submitting?"正在送出…":unconfirmed?"確認這筆訂單":"送出訂單"} <span>→</span></button>{interrupted&&!locked&&<p className="checkout-retry">請先處理頁面上方「上一筆訂單可能已經送出」的提醒。</p>}{checkoutError&&<p className="checkout-error" role="alert">{checkoutError}</p>}{unconfirmed&&!submitting&&<p className="checkout-retry" role="status">這筆訂單可能已經送出。請按「確認這筆訂單」，不會重複下單；若一直無法確認，請直接聯絡店家。</p>}{!LEGAL_PAGES_DRAFT&&<p className="checkout-consent">送出訂單即表示您同意<Link href="/terms">服務條款</Link>，並已閱讀<Link href="/privacy">隱私權政策</Link>。</p>}<p className="checkout-hint">{settingsLoading?"正在確認店家營業狀態…":settingsError?"暫時無法確認營業資訊，請稍後重試。":!isOpenNow?"店家目前未開放線上接單，您可以先瀏覽菜單。":"預計備餐時間約 "+(storeSettings?.prep_time_minutes??20)+" 分鐘。送出後會建立待確認訂單；目前僅支援現場付款。"}</p></>}

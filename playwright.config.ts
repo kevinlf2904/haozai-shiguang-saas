@@ -1,4 +1,12 @@
+import { generateKeyPairSync } from "node:crypto";
 import { defineConfig } from "@playwright/test";
+
+/** Throwaway Web Push keys, so pages offer notifications as they do in production. */
+function testVapidKeys() {
+  const { x, y, d } = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "jwk" });
+  const point = Buffer.concat([Buffer.from([4]), Buffer.from(x!, "base64url"), Buffer.from(y!, "base64url")]);
+  return { VAPID_PUBLIC_KEY: point.toString("base64url"), VAPID_PRIVATE_KEY: d!, VAPID_SUBJECT: "mailto:e2e@example.test" };
+}
 
 const trustedIpProvider =
   (process.env.TRUSTED_CLIENT_IP_PROVIDER || "netlify").trim().toLowerCase() === "vercel"
@@ -28,6 +36,7 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       ...process.env,
+      ...testVapidKeys(),
       TRUSTED_CLIENT_IP_PROVIDER: trustedIpProvider,
     },
   },

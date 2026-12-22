@@ -86,9 +86,21 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 ## 購物車保留與再點一次
 
 - 顧客選好的餐點存在自己瀏覽器的 `localStorage`，重新整理或關掉再開都還在，最後一次更動後 6 小時失效；上一次送出的餐點保留 90 天，購物車是空的時候可以按「再點一次」帶入，也可以按「清除紀錄」。
-- 只存商品、規格、數量，以及用來比對的品名與單價；**不存**稱呼、電話、桌號、備註。帶入時一律用當下的菜單重算：下架的不帶入並說明，售完或規格改過的在購物車標示（再點一次則不帶入並說明），改價用新價格並提醒。實際金額仍由資料庫計算。
+- 只存商品、規格、數量、單品備註，以及用來比對的品名與單價；**不存**稱呼、電話、桌號、整張訂單的備註。帶入時一律用當下的菜單重算：下架的不帶入並說明，售完或規格改過的在購物車標示（再點一次則不帶入並說明），改價用新價格並提醒。實際金額仍由資料庫計算。
 - 送單途中頁面被關掉或重新整理時，再打開會先提醒「上一筆訂單可能已經送出」，請顧客向店家確認後選「有成立」（清空購物車）或「沒有成立」（可再送出），避免重複下單。同一支手機開兩個分頁時，購物車與這個提醒會同步。
 - 規則在 `src/lib/cart.mjs`，顧客點餐頁與店內加單共用。
+
+## 單品備註
+
+- 顧客點餐頁與店內加單的每一項餐點都能各自寫備註（最多 100 字），接單頁與訂單查詢頁顯示在那道菜下面，「再點一次」會一起帶回。整張訂單的備註照舊。
+- 同一道菜備註不同就分開列；一次點多份時，按「其中 1 份要分開寫」拆出一份。備註不影響價格。
+- 存在 `order_items.note`，由 `create_public_order` 與 `create_merchant_order` 寫入。長度上限寫在 `src/lib/item-notes.mjs` 與 migration，**修改時兩邊要一起改**。
+- 需要 migration `20261222000600_item_notes.sql`（新增一個欄位，並以相同參數重新宣告上述兩個函式，沒有刪除任何東西）。套用前畫面不顯示這個欄位，其他功能照常。要退回時，重新執行 `20261222000300_dine_in_order_limits.sql` 與 `20261222000400_merchant_manual_orders.sql` 裡的 `create or replace function` 即可，欄位保留；程式也要一起退回，否則備註會寫得進去卻存不到。
+
+## 餐點好了通知客人
+
+- 顧客在訂單查詢頁按「開啟通知」，店家按「通知取餐」時，那台裝置會跳一次通知。店家頁面會說明通知有沒有送出去。設定與限制見 [docs/push-notifications.md](docs/push-notifications.md)。
+- 需要 migration `20261222000700_order_ready_notifications.sql`（新增一個資料表，並以相同參數重新宣告 `cleanup_public_order_retention`，沒有刪除任何東西）與推播金鑰。兩者缺一時不顯示按鈕，其他功能照常。
 
 ## 店內加單
 
@@ -117,7 +129,7 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 - **Netlify（Pilot NT$0 方案）**：`netlify/functions/order-retention.mjs` 設定為 Netlify Scheduled Function，於每日 03:17 UTC（台灣時間 11:17）執行共用清理邏輯（僅於 Production published deploy 自動觸發）。
 - **Vercel（保留回復方案）**：`vercel.json` 維持每日 03:17 UTC 呼叫 `GET /api/cron/order-retention`。
 
-部署環境必須設定獨立的 server-only `CRON_SECRET`（HTTP 排程端點使用）、Supabase URL 與 service-role key。排程只清理過期的 rate-limit hashes 與 checkout idempotency records，不刪除訂單、餐點明細、顧客姓名、電話、備註或追蹤連結。
+部署環境必須設定獨立的 server-only `CRON_SECRET`（HTTP 排程端點使用）、Supabase URL 與 service-role key。排程只清理過期的 rate-limit hashes、checkout idempotency records 與沒用到的取餐通知裝置紀錄，不刪除訂單、餐點明細、顧客姓名、電話、備註或追蹤連結。
 
 程式碼與隔離 SQL／單元測試已完成，不代表 Netlify Scheduled Function 或 Vercel Cron 已部署或曾在 hosted Supabase 成功執行。部署後仍須驗證授權拒絕、成功執行、失敗監控與租戶清理統計。
 
@@ -126,6 +138,7 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 - 店家後台「營業統計」（`/merchant/stats`）顯示某一天的訂單數、營業額、已收／未收款與熱賣菜色，預設今天，可往前查。只有負責人與管理者看得到，只讀自己店的訂單。
 - 計算規則在 `src/lib/daily-stats.mjs`：以下單時間的台灣日期歸屬；已接單、製作中、可取餐、已完成才算營業額（不論是否付款），待接單與已取消另外列出；菜色金額含加購。
 - 店內加單也算在內。不需要新的資料表，直接由 RLS 保護的 `orders`、`order_items` 即時計算。
+- 頁面下方可以下載某個月的統計（`/api/merchant/stats/export`，權限相同）：每日營業額、菜色銷量或每筆訂單，CSV 檔，Excel 與 Google 試算表都能開。金額用同一個 `summarizeDailyOrders` 計算，和頁面一致；檔案不含顧客的稱呼、電話、桌號與備註，菜名若以 `=`、`+`、`-`、`@` 開頭會加上單引號，避免被當成公式執行。僅供店內對帳。
 
 ## 安全原則
 

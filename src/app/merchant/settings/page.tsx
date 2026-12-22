@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOutMerchant } from "@/lib/merchant-sign-out";
 import { PICKUP_INTERVALS } from "@/lib/pickup-time.mjs";
@@ -38,27 +38,33 @@ export default function MerchantSettingsPage() {
   // when the owner actually flipped it here, so an older tab cannot undo a pause.
   const [acceptingTouched, setAcceptingTouched] = useState(false);
 
+  const latestLoad = useRef(0);
   const load = useCallback(async (target?: string) => {
+    // Only the newest request may fill the page when stores are switched quickly.
+    const requestId = ++latestLoad.current;
     setError("");
     try {
       const response = await fetch("/api/merchant/settings", { cache: "no-store" });
       if (response.status === 401) { router.replace("/merchant/login"); return; }
       const result = await response.json() as { memberships?: Membership[]; error?: string };
       if (!response.ok) throw new Error(result.error || "無法讀取店家資料。");
+      if (requestId !== latestLoad.current) return;
       const items = result.memberships || [];
       setMemberships(items);
-      const selected = target || tenantId || items[0]?.tenant_id || "";
+      const selected = target || items[0]?.tenant_id || "";
       if (!selected) return;
       setTenantId(selected);
       const detail = await fetch("/api/merchant/settings?tenantId=" + encodeURIComponent(selected), { cache: "no-store" });
       const data = await detail.json() as { settings?: Settings; error?: string };
       if (!detail.ok || !data.settings) throw new Error(data.error || "無法讀取營業設定。");
+      if (requestId !== latestLoad.current) return;
       setSettings({ ...defaultSettings, ...data.settings, weekly_hours: data.settings.weekly_hours || {}, closed_dates: data.settings.closed_dates || [] });
       setAcceptingTouched(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "讀取營業設定失敗。"); }
     finally { setLoading(false); }
-  }, [router, tenantId]);
+  }, [router]);
 
+  // Once: a second load would throw away what the owner has started to change.
   useEffect(() => { void load(); }, [load]);
 
   function setSlot(day: Day, index: number, field: keyof Slot, value: string) {

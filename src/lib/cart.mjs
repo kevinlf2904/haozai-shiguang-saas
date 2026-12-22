@@ -2,11 +2,15 @@
 // kept in the customer's browser. Prices here are for display only: the database
 // prices every order again.
 //
-// Only dishes, options and quantities are kept in the browser. Name, phone, table
-// and note are never saved.
+// Only dishes, options, quantities and the note of each dish are kept in the
+// browser. Name, phone, table and the note for the whole order are never saved.
+
+import { cleanItemNote, MAX_ITEM_NOTE } from "./item-notes.mjs";
 
 /** The database accepts at most this many of one line. */
 export const MAX_QUANTITY = 99;
+/** ... and this many lines in one order. */
+export const MAX_LINES = 30;
 
 /** Unit price with the chosen options, or null when a choice no longer exists. */
 export function calculateConfiguredPrice(item, selections) {
@@ -58,21 +62,41 @@ export function cartLineKey(productId, normalizedSelections) {
 }
 
 /** A new or restored cart line, checked against the current menu. */
-export function buildCartLine(item, selections, quantity = 1) {
+export function buildCartLine(item, selections, quantity = 1, note = "") {
   const normalized = normalizeSelections(selections);
   const price = calculateConfiguredPrice(item, normalized);
   const soldOut = Boolean(item.sold_out_today);
   return {
-    key: cartLineKey(item.id, normalized), item, quantity, selections: normalized, unitPrice: price ?? item.price,
+    key: cartLineKey(item.id, normalized), item, quantity, note, selections: normalized, unitPrice: price ?? item.price,
     soldOut, invalid: soldOut || price === null || !selectionsAreValid(item, normalized),
   };
 }
 
-/** Adds one of a dish: more of the same line, or a new line. */
+// The same dish can take several lines, each with its own note, so its key may be taken.
+function freeKey(cart, key) {
+  let free = key;
+  for (let n = 2; cart.some(line => line.key === free); n += 1) free = key + "#" + n;
+  return free;
+}
+
+/** Adds one of a dish: more of the same line, or a new line. A line with a note is left as it is. */
 export function addToCart(cart, item, selections) {
   const line = buildCartLine(item, selections);
-  if (!cart.some(current => current.key === line.key)) return [...cart, line];
-  return cart.map(current => current.key === line.key ? { ...line, quantity: Math.min(MAX_QUANTITY, current.quantity + 1) } : current);
+  const same = cart.find(current => cartLineKey(current.item.id, current.selections) === line.key && !cleanItemNote(current.note));
+  if (!same) return [...cart, { ...line, key: freeKey(cart, line.key) }];
+  return cart.map(current => current === same
+    ? { ...line, key: same.key, quantity: Math.min(MAX_QUANTITY, same.quantity + 1) } : current);
+}
+
+export function setLineNote(cart, key, note) {
+  return cart.map(line => line.key === key ? { ...line, note: note.slice(0, MAX_ITEM_NOTE) } : line);
+}
+
+/** Takes one portion out of a line, so it can have a note of its own. */
+export function splitLine(cart, key) {
+  if (cart.length >= MAX_LINES) return cart;
+  return cart.flatMap(line => line.key === key && line.quantity > 1
+    ? [{ ...line, quantity: line.quantity - 1 }, { ...line, key: freeKey(cart, line.key), quantity: 1, note: "" }] : [line]);
 }
 
 /** Re-checks a cart after the menu was read again; dishes no longer on it drop out. */
@@ -80,7 +104,7 @@ export function refreshCart(cart, menu) {
   return cart.flatMap(line => {
     const item = menu.find(product => product.id === line.item.id);
     if (!item) return [];
-    const next = buildCartLine(item, line.selections, line.quantity);
+    const next = { ...buildCartLine(item, line.selections, line.quantity, line.note), key: line.key };
     // Keep the last known price of a line whose options are gone; it cannot be ordered anyway.
     return [{ ...next, unitPrice: calculateConfiguredPrice(item, line.selections) ?? line.unitPrice }];
   });
@@ -88,10 +112,14 @@ export function refreshCart(cart, menu) {
 
 /** What the order API expects for each line. */
 export function orderItems(cart) {
-  return cart.map(line => ({
-    productId: line.item.id, quantity: line.quantity,
-    selections: line.selections.map(selection => ({ groupId: selection.groupId, optionIds: selection.optionIds })),
-  }));
+  return cart.map(line => {
+    const note = cleanItemNote(line.note);
+    return {
+      productId: line.item.id, quantity: line.quantity,
+      selections: line.selections.map(selection => ({ groupId: selection.groupId, optionIds: selection.optionIds })),
+      ...(note ? { note } : {}),
+    };
+  });
 }
 
 // ---- Kept in the customer's browser ----
@@ -100,7 +128,6 @@ export function orderItems(cart) {
 export const CART_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 /** 「再點一次」 remembers the last order this long. */
 export const LAST_ORDER_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
-const MAX_LINES = 30;
 
 /** The cart as text for localStorage. The dish name is only used to say what is gone. */
 export function serializeCart(cart, now = Date.now()) {
@@ -108,6 +135,7 @@ export function serializeCart(cart, now = Date.now()) {
     v: 1, savedAt: now,
     lines: cart.map(line => ({
       productId: line.item.id, name: line.item.name, unitPrice: line.unitPrice, quantity: line.quantity, selections: line.selections,
+      ...(line.note ? { note: line.note } : {}),
     })),
   });
 }
@@ -122,6 +150,7 @@ export function parseSavedCart(text, maxAgeMs, now = Date.now()) {
   if (typeof saved.savedAt !== "number" || now - saved.savedAt > maxAgeMs || saved.savedAt - now > 60_000) return [];
   return saved.lines.slice(0, MAX_LINES).filter(line => line && isText(line.productId, 36) && isText(line.name, 100)
     && Number.isInteger(line.quantity) && line.quantity >= 1 && line.quantity <= MAX_QUANTITY
+    && (line.note === undefined || isText(line.note, MAX_ITEM_NOTE))
     && Array.isArray(line.selections) && line.selections.length <= 20
     && line.selections.every(selection => selection && isText(selection.groupId, 36) && Array.isArray(selection.optionIds)
       && selection.optionIds.length <= 20 && selection.optionIds.every(id => isText(id, 36))));
@@ -146,12 +175,12 @@ export function rebuildCart(savedLines, menu, { onlyOrderable = false } = {}) {
   for (const saved of savedLines) {
     const item = menu.find(product => product.id === saved.productId);
     if (!item) { result.removed.push(saved.name); continue; }
-    const line = buildCartLine(item, saved.selections, saved.quantity);
+    const line = buildCartLine(item, saved.selections, saved.quantity, saved.note);
     if (line.soldOut) result.soldOut.push(item.name);
     else if (line.invalid) result.changed.push(item.name);
     if (line.invalid && onlyOrderable) continue;
     if (!line.invalid && typeof saved.unitPrice === "number" && saved.unitPrice !== line.unitPrice) result.repriced = true;
-    if (!result.lines.some(current => current.key === line.key)) result.lines.push(line);
+    result.lines.push({ ...line, key: freeKey(result.lines, line.key) });
   }
   return result;
 }
