@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { liveMemberships } from "@/lib/merchant-tenants";
+import { cleanAnnouncement, MAX_ANNOUNCEMENT, selectWithAnnouncement } from "@/lib/announcement.mjs";
+import { isColumnMissing } from "@/lib/optional-columns.mjs";
+import { taipeiDateString } from "@/lib/store-hours.mjs";
 import { PICKUP_INTERVALS, selectWithPickupColumns } from "@/lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
@@ -10,7 +13,7 @@ const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 type Day = typeof days[number];
 type Slot = { open: string; close: string };
 type Hours = Partial<Record<Day, Slot[]>>;
-type SettingsBody = { tenantId?: unknown; isAcceptingOrders?: unknown; prepTimeMinutes?: unknown; weeklyHours?: unknown; closedDates?: unknown; pickupIntervalMinutes?: unknown };
+type SettingsBody = { tenantId?: unknown; isAcceptingOrders?: unknown; prepTimeMinutes?: unknown; weeklyHours?: unknown; closedDates?: unknown; pickupIntervalMinutes?: unknown; announcement?: unknown; announcementTodayOnly?: unknown };
 
 function validHours(value: unknown): value is Hours {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -46,7 +49,9 @@ async function context() {
   return { supabase, userId: user.id, response: null };
 }
 
-async function canManage(supabase: NonNullable<Awaited<ReturnType<typeof context>>["supabase"]>, userId: string, tenantId: string) {
+type Client = NonNullable<Awaited<ReturnType<typeof context>>["supabase"]>;
+
+async function canManage(supabase: Client, userId: string, tenantId: string) {
   const { data } = await supabase.from("memberships").select("role")
     .eq("tenant_id", tenantId).eq("user_id", userId).maybeSingle();
   return data?.role === "owner" || data?.role === "manager";
@@ -63,10 +68,10 @@ export async function GET(request: NextRequest) {
   const tenantId = request.nextUrl.searchParams.get("tenantId");
   if (!tenantId) return NextResponse.json({ memberships: memberships || [] }, { headers: { "Cache-Control": "no-store" } });
   if (!(memberships || []).some(item => item.tenant_id === tenantId)) return fail("沒有這間店的查看權限。", 403);
-  // Before the pickup-time migration the column is missing and the page hides that setting.
-  const { data, error: settingsError } = await selectWithPickupColumns(
+  // Before the pickup-time or announcement migration the columns are missing and the page hides that setting.
+  const { data, error: settingsError } = await selectWithAnnouncement(announced => selectWithPickupColumns(
     columns => supabase.from("store_settings").select(columns).eq("tenant_id", tenantId).maybeSingle(),
-    "pickup_interval_minutes", "tenant_id,is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates,updated_at");
+    "pickup_interval_minutes", announced), "tenant_id,is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates,updated_at");
   if (settingsError) return fail("無法讀取營業設定，請確認資料庫 Migration。", 503);
   const role = memberships.find(item => item.tenant_id === tenantId)?.role;
   return NextResponse.json({
@@ -105,8 +110,8 @@ export async function PUT(request: NextRequest) {
   return NextResponse.json({ settings: data });
 }
 
-// One-tap pause/resume from the order screen. Only is_accepting_orders changes,
-// so hours, closed dates and prep time stay exactly as the owner saved them.
+// One change at a time: pause/resume from the order screen, or the announcement.
+// Everything else stays exactly as the owner saved it.
 export async function PATCH(request: NextRequest) {
   const { supabase, userId, response } = await context();
   if (response) return response;
@@ -114,6 +119,7 @@ export async function PATCH(request: NextRequest) {
   let body: SettingsBody;
   try { body = await request.json() as SettingsBody; } catch { return fail("請確認設定資料格式。", 400); }
   if (typeof body.tenantId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.tenantId)) return fail("店家識別碼格式錯誤。", 400);
+  if (body.announcement !== undefined) return saveAnnouncement(supabase, userId, body.tenantId, body);
   if (typeof body.isAcceptingOrders !== "boolean") return fail("接單狀態格式錯誤。", 400);
   if (!(await canManage(supabase, userId, body.tenantId))) return fail("只有店家負責人或管理者可以暫停或恢復接單。", 403);
   const { data, error } = await supabase.from("store_settings").upsert({
@@ -124,5 +130,20 @@ export async function PATCH(request: NextRequest) {
     if (error.message === "tenant_not_active") return fail("店家通過平台審核後才能開始接單。", 409);
     return fail("更新接單狀態失敗，請稍後再試。", 503);
   }
+  return NextResponse.json({ settings: data });
+}
+
+async function saveAnnouncement(supabase: Client, userId: string, tenantId: string, body: SettingsBody) {
+  const announcement = cleanAnnouncement(body.announcement);
+  if (announcement === null) return fail(`公告不可超過 ${MAX_ANNOUNCEMENT} 個字。`, 400);
+  if (typeof body.announcementTodayOnly !== "boolean") return fail("請選擇公告要顯示多久。", 400);
+  if (!(await canManage(supabase, userId, tenantId))) return fail("只有店家負責人或管理者可以修改公告。", 403);
+  // Every store has its settings row from the start, so this never has to add one.
+  const { data, error } = await supabase.from("store_settings").update({
+    announcement, announcement_until: announcement && body.announcementTodayOnly ? taipeiDateString() : null,
+    updated_at: new Date().toISOString(),
+  }).eq("tenant_id", tenantId).select("announcement,announcement_until").maybeSingle();
+  if (isColumnMissing(error, "announcement")) return fail("公告功能還沒啟用。", 409);
+  if (error || !data) return fail("儲存公告失敗，請稍後再試。", 503);
   return NextResponse.json({ settings: data });
 }

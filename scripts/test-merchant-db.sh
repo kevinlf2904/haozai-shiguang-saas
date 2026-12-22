@@ -61,6 +61,7 @@ psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612220004
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261222000500_product_photos.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261222000600_item_notes.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261222000700_order_ready_notifications.sql
+psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261222000800_customer_cancel_and_announcement.sql
 
 echo "Seeding pilot catalog..."
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/seed/001_laozhang_pilot.sql
@@ -84,6 +85,7 @@ psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/016_merchant_manu
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/017_product_photos.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/018_item_notes.sql
 psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/019_order_ready_notifications.sql
+psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/020_customer_cancel_and_announcement.sql
 bash scripts/test-checkout-concurrency.sh
 
 echo "PASS: isolated PostgreSQL business-settings/RLS/checkout/concurrency tests completed."

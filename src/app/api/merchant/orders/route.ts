@@ -40,8 +40,11 @@ type OrderRow = { id: string; status: string; created_at: string };
 type OrdersResult = { data: OrderRow[] | null; error: { code?: string; message: string } | null };
 const readOrders = (query: (columns: string) => PromiseLike<OrdersResult>) =>
   selectWithItemNotes(noted => selectWithOptionalColumn(
-    columns => selectWithPickupColumns(query, "requested_pickup_at,due_at", columns), "source", noted), ORDER_SELECT);
+    sourced => selectWithOptionalColumn(
+      columns => selectWithPickupColumns(query, "requested_pickup_at,due_at", columns), "customer_cancelled_at", sourced),
+    "source", noted), ORDER_SELECT);
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status });
+const customerCancelled = () => error("客人已經取消這筆訂單，請不要製作。", 409);
 
 /** Tells the customer's phone when the food is ready; waits so the send is not cut off, but never for long. */
 async function tellCustomer(orderId: string, status: OrderStatus): Promise<ReadyNoticeResult | "unknown"> {
@@ -166,15 +169,22 @@ export async function PATCH(request: NextRequest) {
     if (!(paymentTransitions[currentPayment] || []).includes(nextPayment)) {
       return error("此訂單目前不能變更成這個付款狀態。", 409);
     }
-    const { data: updated, error: updateError } = await supabase
+    const update = supabase
       .from("orders")
       .update({ payment_status: nextPayment })
       .eq("id", body.orderId)
-      .eq("payment_status", currentPayment)
+      .eq("payment_status", currentPayment);
+    // The customer may have cancelled since this screen was loaded. Back to unpaid
+    // stays possible, for money the store has given back.
+    const { data: updated, error: updateError } = await (nextPayment === "paid" ? update.neq("status", "cancelled") : update)
       .select("id,payment_status")
       .maybeSingle();
     if (updateError) return error("更新失敗，請確認店家權限。", 403);
-    if (!updated) return error("付款狀態已被其他人更新，請重新整理。", 409);
+    if (!updated) {
+      const { data: latest } = await supabase.from("orders").select("status").eq("id", body.orderId).maybeSingle();
+      return error(latest?.status === "cancelled" ? "這筆訂單已經取消，沒有標記付款。如果已經收了錢，請退還給客人。"
+        : "付款狀態已被其他人更新，請重新整理。", 409);
+    }
     return NextResponse.json({ order: updated });
   }
 
@@ -182,13 +192,16 @@ export async function PATCH(request: NextRequest) {
     return error("不支援的訂單狀態。", 400);
   }
 
-  const { data: current, error: readError } = await selectWithOptionalColumn(
+  const readCurrent = () => selectWithOptionalColumn(sourced => selectWithOptionalColumn(
     columns => supabase.from("orders").select(columns).eq("id", body.orderId as string)
-      .returns<{ status: OrderStatus; source?: string }[]>().maybeSingle(), "source", "status");
+      .returns<{ status: OrderStatus; source?: string; customer_cancelled_at?: string | null }[]>().maybeSingle(),
+    "customer_cancelled_at", sourced), "source", "status");
+  const { data: current, error: readError } = await readCurrent();
   if (readError || !current) return error("找不到訂單或沒有查看權限。", 404);
 
   const currentStatus = current.status;
   const nextStatus = body.status as OrderStatus;
+  if (current.customer_cancelled_at) return customerCancelled();
   if (!transitions[currentStatus].includes(nextStatus) && !canVoid(current.source, currentStatus, nextStatus)) {
     return error("此訂單目前不能進行這項狀態變更。", 409);
   }
@@ -202,6 +215,10 @@ export async function PATCH(request: NextRequest) {
     .maybeSingle();
 
   if (updateError) return error("更新失敗，請確認店家權限。", 403);
-  if (!updated) return error("訂單狀態已被其他人更新，請重新整理。", 409);
+  if (!updated) {
+    // The customer may have cancelled between the two steps above.
+    return (await readCurrent()).data?.customer_cancelled_at ? customerCancelled()
+      : error("訂單狀態已被其他人更新，請重新整理。", 409);
+  }
   return NextResponse.json({ order: updated, customerNotice: await tellCustomer(updated.id, nextStatus) });
 }

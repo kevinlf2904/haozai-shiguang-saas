@@ -105,5 +105,24 @@ test("服務條款與隱私權政策頁可開啟", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "服務條款", level: 1 })).toBeVisible();
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { name: "隱私權政策", level: 1 })).toBeVisible();
-  await expect(page.getByText("24 小時後自動刪除")).toBeVisible();
+  await expect(page.getByText(/保存 24 小時，之後由每日排程刪除/)).toBeVisible();
+  await expect(page.getByText(/資料庫位於日本東京/)).toBeVisible();
+  await expect(page.getByText(/自下單日起保存 2 年/)).toBeVisible();
+
+  // The wording is final: no draft notice or unfilled 【】 on either page.
+  for (const path of ["/privacy", "/terms"]) {
+    await page.goto(path);
+    await expect(page.locator(".legal h2").first()).toBeVisible();
+    await expect(page.locator(".legal-draft")).toHaveCount(0);
+    await expect(page.locator(".legal")).not.toContainText("【");
+  }
+  await expect(page.getByText(/故意或重大過失所致者，不在此限/)).toBeVisible();
+
+  // Checkout then links to both pages in a new tab, so the form is not lost.
+  await page.goto("/store/laozhang");
+  const consent = page.locator(".checkout-consent");
+  await expect(consent).toContainText("送出訂單即表示您同意服務條款，並已閱讀隱私權政策。");
+  await expect(consent.getByRole("link", { name: "服務條款" })).toHaveAttribute("href", "/terms");
+  await expect(consent.getByRole("link", { name: "隱私權政策" })).toHaveAttribute("href", "/privacy");
+  for (const link of await consent.getByRole("link").all()) await expect(link).toHaveAttribute("target", "_blank");
 });

@@ -7,12 +7,12 @@ import { isColumnMissing } from "./optional-columns.mjs";
 export const MAX_ITEM_NOTE = 100;
 
 /** One trimmed line of text, "" when nothing was written, or null when it is not a usable note. */
-export function cleanItemNote(value) {
+export function cleanItemNote(value, max = MAX_ITEM_NOTE) {
   if (value === undefined || value === null) return "";
   if (typeof value !== "string") return null;
   // Control characters and broken emoji would be refused by the database.
   const note = value.replace(/[\p{Cc}\p{Cs}\s]+/gu, " ").trim();
-  return note.length <= MAX_ITEM_NOTE ? note : null;
+  return note.length <= max ? note : null;
 }
 
 /** Reads order_items with their note, or without it before the migration is applied. */

@@ -11,7 +11,7 @@
 .cart-line-main small{font-size:10px;color:#7e897c;line-height:1.5;max-width:190px}
 .cart-line-main .cart-invalid{color:#a23c32}
 .cart-line-main{min-width:0;flex:1}
-.checkout-consent{font-size:10px;line-height:1.6;color:#7c857b;margin:10px 0 0}.checkout-consent a{color:#194b3d;font-weight:700}
+.checkout-consent{font-size:12px;line-height:1.6;color:#5a665c;margin:0 0 10px}.checkout-consent a{color:#194b3d;font-weight:700}
 .menu-card.is-sold-out{opacity:.62}.menu-card.is-sold-out .dish-art{filter:grayscale(1)}.sold-out-badge{position:absolute;right:12px;bottom:10px;border-radius:3px;background:#f3e3df;color:#a23c32;font-weight:800;padding:6px 11px;font-size:12px}.quantity-control button:disabled{opacity:.4;cursor:not-allowed}
 .field-label select{width:100%;border:1px solid #e6e7df;border-radius:4px;padding:10px;font:inherit;font-size:12px;color:#26342d;background:#fff}.field-label select:focus{outline:2px solid #b7c9b9;border-color:#194b3d}.field-label select[aria-invalid=true]{border-color:#a23c32}.field-label .cart-invalid{color:#a23c32}.checkout-result .checkout-pickup{margin:0;font-size:13px;font-weight:800}
 .checkout-retry{margin:8px 0 0;padding:10px;border-radius:5px;background:#fdf3dc;color:#8a5a12;font-size:12px;line-height:1.6}
@@ -21,3 +21,5 @@ fieldset.cart-form{border:0;margin:0;min-width:0}
 .cart-notice{display:flex;align-items:flex-start;gap:10px;margin:0 0 22px;padding:10px 12px;border-radius:5px;background:#fdf3dc;color:#8a5a12;font-size:12px;line-height:1.6}.cart-notice span{flex:1}.cart-notice button{border:0;background:transparent;color:inherit;font:inherit;font-weight:800;cursor:pointer;white-space:nowrap}
 .checkout-interrupted{display:grid;gap:9px;margin:0 0 24px;padding:16px;border:1px solid #e6cf98;border-radius:5px;background:#fdf3dc;color:#8a5a12;font-size:13px;line-height:1.6}.checkout-interrupted strong{font-size:15px}.checkout-interrupted a{color:inherit;font-weight:800}.checkout-interrupted>div{display:flex;flex-wrap:wrap;gap:9px}.checkout-interrupted button{flex:1 1 200px;border:1px solid #c9a558;border-radius:4px;background:#fff;color:#8a5a12;padding:10px;font:inherit;font-weight:800;cursor:pointer}
 @media(max-width:680px){.dish-art.has-photo{width:104px}.dish-art img{min-height:112px}.store-reorder{flex-direction:column;align-items:stretch}.store-reorder-add{width:100%}}
+.store-announcement{display:flex;align-items:baseline;gap:12px;margin:-22px 0 28px;padding:13px 16px;border-radius:7px;background:#fdf3dc;color:#6d4710;font-size:15px;font-weight:700;line-height:1.6}.store-announcement span{flex-shrink:0;font-size:11px;font-weight:800;color:#a1834e}.store-announcement b{min-width:0;overflow-wrap:anywhere}.store-announcement+.store-table-note{margin-top:-14px}
+@media(max-width:680px){.store-announcement{margin-top:-14px}}
