@@ -29,6 +29,9 @@ export function tableLabelFromSearch(search) {
 
 // Every dash and tilde people type for a range, with any spaces around it.
 const RANGE_MARK = /\s*[-~\u2010-\u2015\u2212\u301c]+\s*/g;
+// The card already says 桌號, so "3號", "3 號桌" and "第3桌" are simply table 3.
+const TABLE_WORD = /第?(\d+(?:-\d+)?)\s*(?:號桌|桌號|[桌號号])(?=[\s,、;。至到-]|$)/g;
+const RANGE_WORD = /(\d)\s*[至到]\s*(?=[^\s\d,、;。]*\d)/g;
 
 /**
  * Turn "1-8、吧台1" into one label per table. Ranges count upwards ("1-8", "A1-A8",
@@ -37,11 +40,10 @@ const RANGE_MARK = /\s*[-~\u2010-\u2015\u2212\u301c]+\s*/g;
 export function parseTableLabels(input) {
   const labels = new Set();
   const tooMany = { labels: [], error: `一次最多 ${TABLE_COUNT_MAX} 張，請分批列印。` };
-  for (const raw of input.normalize("NFKC").replace(RANGE_MARK, "-").split(/[\s,、;。]+/)) {
-    // The card already says 桌號, so "3號" and "3桌" are simply table 3.
-    const part = cleanText(raw).replace(/(\d)[桌號](?=$|[-至到])/g, "$1");
+  for (const raw of input.normalize("NFKC").replace(RANGE_MARK, "-").replace(TABLE_WORD, "$1").replace(RANGE_WORD, "$1-").split(/[\s,、;。]+/)) {
+    const part = cleanText(raw);
     if (!/[\p{L}\p{N}]/u.test(part)) continue;
-    const range = /^(\D*)(\d{1,4})[-至到](\D*)(\d{1,4})$/u.exec(part);
+    const range = /^(\D*)(\d{1,4})-(\D*)(\d{1,4})$/u.exec(part);
     if (range && (range[3] === "" || range[3] === range[1]) && Number(range[2]) < Number(range[4])) {
       const [, prefix, first, , last] = range;
       if (Number(last) - Number(first) >= TABLE_COUNT_MAX) return tooMany;
@@ -70,7 +72,7 @@ export function isTemporaryOrigin(origin) {
 const escapeXml = value => value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 
 // Rough printed width in em, on the wide side: CJK and full-width characters are square.
-const charWidth = char => char.codePointAt(0) >= 0x2e80 ? 1 : /[MW@%]/.test(char) ? 0.98 : /[A-Zmw&]/.test(char) ? 0.8 : 0.62;
+const charWidth = char => /[\u2014\u2026\u2100-\u2bff\u2e80-\u{10ffff}]/u.test(char) ? 1 : /[MW@%]/.test(char) ? 0.98 : /[A-Zmw&]/.test(char) ? 0.8 : 0.62;
 const textWidth = text => [...text].reduce((sum, char) => sum + charWidth(char), 0);
 
 function wrapText(text, size, width) {

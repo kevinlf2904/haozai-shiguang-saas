@@ -18,6 +18,10 @@ const CARDS_PER_PAGE = 4;
 // Twice the drawing size: sharp enough for a convenience-store print.
 const PICTURE_SCALE = 2;
 
+// iPadOS introduces itself as a Mac, but no Mac has a touch screen.
+const isAppleMobile = () => /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
 // JPEG because convenience-store kiosks and every phone accept it.
 async function savePicture(card: Card, fileName: string) {
   const picture = new Image();
@@ -34,10 +38,10 @@ async function savePicture(card: Card, fileName: string) {
   context.drawImage(picture, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.95));
   if (!blob) throw new Error("picture_failed");
-  // Phones get the share sheet (save to photos, LINE, AirPrint). A download link is not
-  // an option there: inside an iPhone home-screen app it opens a view with no way back.
+  // iPhone and iPad get the share sheet (save the image, LINE, AirPrint): inside a home-screen
+  // app a download link opens a view with no way back. Android downloads the file normally.
   const file = new File([blob], fileName, { type: "image/jpeg" });
-  if (window.matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+  if (isAppleMobile() && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
     } catch (cause) {
@@ -62,6 +66,7 @@ export default function MerchantQrPage() {
   const [mode, setMode] = useState<Mode>("counter");
   const [tableInput, setTableInput] = useState("");
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -107,13 +112,13 @@ export default function MerchantQrPage() {
   }, [cards]);
 
   async function save(card: Card) {
-    if (!store) return;
-    setError("");
+    if (!store || saving) return;
+    setSaving(true); setError("");
     try {
       await savePicture(card, qrCardFileName(store.name, card.tableLabel));
     } catch {
       setError("圖片沒有存成功，請再按一次；還是不行的話，請用手機瀏覽器或電腦開啟這一頁。");
-    }
+    } finally { setSaving(false); }
   }
 
   async function signOut() {
@@ -155,7 +160,7 @@ export default function MerchantQrPage() {
       {page.map(card => <figure key={card.url}>
         {/* eslint-disable-next-line @next/next/no-img-element -- generated on this page, nothing to optimise */}
         <img src={card.image} width={QR_CARD_WIDTH} height={QR_CARD_HEIGHT} alt={`${store?.name} ${card.tableLabel ? "桌號 " + card.tableLabel : "櫃台"} 點餐 QR Code`} />
-        <figcaption><button type="button" onClick={() => void save(card)}>存成圖片{card.tableLabel && `（桌號 ${card.tableLabel}）`}</button></figcaption>
+        <figcaption><button type="button" disabled={saving} onClick={() => void save(card)}>存成圖片{card.tableLabel && `（桌號 ${card.tableLabel}）`}</button></figcaption>
       </figure>)}
     </section>)}
   </main>;

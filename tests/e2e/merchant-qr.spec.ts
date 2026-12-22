@@ -54,6 +54,44 @@ test("店家可列印櫃台與各桌點餐 QR Code，並存成圖片", async ({ 
   await expect(cards).toHaveCount(0);
 });
 
+test("iPhone 存圖片走系統分享：取消不算錯，失敗會提示", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: "http://127.0.0.1:3000",
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const shared: string[] = [];
+      const outcomes = ["AbortError", "NotAllowedError"];
+      Object.assign(window, { shared });
+      Object.defineProperty(navigator, "canShare", { value: () => true });
+      Object.defineProperty(navigator, "share", { value: async ({ files }: { files: File[] }) => {
+        shared.push(...files.map(file => file.type + (file.size > 10_000 ? "" : " empty")));
+        throw new DOMException("stub", outcomes[shared.length - 1]);
+      } });
+    });
+    const shared = () => page.evaluate(() => (window as unknown as { shared: string[] }).shared);
+    await page.goto("/merchant/login");
+    await page.getByLabel("電子郵件").fill(email);
+    await page.getByLabel("密碼").fill(password);
+    await page.getByRole("button", { name: "登入管理後台" }).click();
+    await expect(page).toHaveURL(/\/merchant\/orders$/);
+    await page.goto("/merchant/qr");
+
+    const save = page.getByRole("button", { name: "存成圖片" });
+    await save.click();
+    await expect.poll(shared).toEqual(["image/jpeg"]);
+    await expect(save).toBeEnabled();
+    await expect(page.getByText(/圖片沒有存成功/)).toHaveCount(0);
+    await save.click();
+    await expect(page.getByText(/圖片沒有存成功/)).toBeVisible();
+    expect(await shared()).toEqual(["image/jpeg", "image/jpeg"]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("掃桌上的 QR Code 會自動選內用並填好桌號，送單帶著桌號", async ({ page }) => {
   // Without a table number the page starts as takeaway, as before.
   await page.goto("/store/laozhang");
