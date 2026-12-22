@@ -30,7 +30,8 @@ export function tableLabelFromSearch(search) {
 // Every dash and tilde people type for a range, with any spaces around it.
 const RANGE_MARK = /\s*[-~\u2010-\u2015\u2212\u301c]+\s*/g;
 // The card already says 桌號, so "3號", "3 號桌" and "第3桌" are simply table 3.
-const TABLE_WORD = /第?(\d+(?:-\d+)?)\s*(?:號桌|桌號|[桌號号])(?=[\s,、;。至到-]|$)/g;
+const ORDINAL = /第\s*(?=\d+\s*[桌號号至到-])/g;
+const TABLE_WORD = /(\d+(?:-\d+)?)\s*(?:[號号]桌|桌號|[桌號号])(?=[\s,、;。至到-]|$)/g;
 const RANGE_WORD = /(\d)\s*[至到]\s*(?=[^\s\d,、;。]*\d)/g;
 
 /**
@@ -40,7 +41,7 @@ const RANGE_WORD = /(\d)\s*[至到]\s*(?=[^\s\d,、;。]*\d)/g;
 export function parseTableLabels(input) {
   const labels = new Set();
   const tooMany = { labels: [], error: `一次最多 ${TABLE_COUNT_MAX} 張，請分批列印。` };
-  for (const raw of input.normalize("NFKC").replace(RANGE_MARK, "-").replace(TABLE_WORD, "$1").replace(RANGE_WORD, "$1-").split(/[\s,、;。]+/)) {
+  for (const raw of input.normalize("NFKC").replace(RANGE_MARK, "-").replace(ORDINAL, "").replace(TABLE_WORD, "$1").replace(RANGE_WORD, "$1-").split(/[\s,、;。]+/)) {
     const part = cleanText(raw);
     if (!/[\p{L}\p{N}]/u.test(part)) continue;
     const range = /^(\D*)(\d{1,4})-(\D*)(\d{1,4})$/u.exec(part);

@@ -117,7 +117,7 @@ test("table input accepts ranges, names and full-width typing", () => {
   assert.deepEqual(parseTableLabels("01-03").labels, ["01", "02", "03"]);
   assert.deepEqual(parseTableLabels("3, 3, 1-3").labels, ["3", "1", "2"]);
   for (const typed of ["1 - 3", "1 ~ 3", "1——3", "1〜3", "1−3", "1-3桌", "1號-3號", "1至3號", "1到3",
-    "1 到 3", "1-3 號桌", "1号-3号", "第1-3桌"]) {
+    "1 到 3", "1-3 號桌", "1号-3号", "第1-3桌", "第1到3桌", "第 1 至第 3 桌", "1-3号桌"]) {
     assert.deepEqual(parseTableLabels(typed).labels, ["1", "2", "3"], typed);
   }
   assert.deepEqual(parseTableLabels("3 號、第4桌、5號桌、吧台2桌、二樓、A-1、2樓-3").labels,
