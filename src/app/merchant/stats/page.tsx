@@ -1,0 +1,150 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { shiftStatsDate, type DailySummary } from "@/lib/daily-stats.mjs";
+import { signOutMerchant } from "@/lib/merchant-sign-out";
+import "./stats.css";
+
+type Membership = { tenant_id: string; role: string; tenants: { id: string; name: string; slug: string } | null };
+type Stats = { date: string; today: string; summary: DailySummary };
+
+function money(value: number) {
+  return new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(value);
+}
+
+function dayLabel(date: string) {
+  return new Date(date + "T00:00:00Z").toLocaleDateString("zh-TW", { timeZone: "UTC", month: "long", day: "numeric", weekday: "long" });
+}
+
+export default function MerchantStatsPage() {
+  const router = useRouter();
+  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [tenantId, setTenantId] = useState("");
+  // Empty means "today", so a page left open overnight moves on to the new day.
+  const [date, setDate] = useState("");
+  const [today, setToday] = useState("");
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const latestRequest = useRef(0);
+
+  const membership = memberships.find(item => item.tenant_id === tenantId);
+  const canView = membership?.role === "owner" || membership?.role === "manager";
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch("/api/merchant/stats", { cache: "no-store" });
+        if (response.status === 401) { router.replace("/merchant/login"); return; }
+        const result = await response.json() as { memberships?: Membership[]; error?: string };
+        if (!response.ok) throw new Error(result.error || "無法讀取店家資料。");
+        if (cancelled) return;
+        const items = result.memberships || [];
+        const first = items.find(item => item.role === "owner" || item.role === "manager") || items[0];
+        setMemberships(items);
+        setTenantId(first?.tenant_id || "");
+        if (!first) setLoading(false);
+      } catch (cause) {
+        if (cancelled) return;
+        setError(cause instanceof Error ? cause.message : "無法讀取店家資料。");
+        setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [router]);
+
+  const load = useCallback(async () => {
+    // Only the newest request may update the page when days or stores are switched quickly.
+    const requestId = ++latestRequest.current;
+    if (!tenantId) return;
+    if (!canView) { setLoading(false); return; }
+    setLoading(true);
+    setError("");
+    try {
+      const query = new URLSearchParams({ tenantId });
+      if (date) query.set("date", date);
+      const response = await fetch("/api/merchant/stats?" + query.toString(), { cache: "no-store" });
+      if (response.status === 401) { router.replace("/merchant/login"); return; }
+      const result = await response.json() as Partial<Stats> & { error?: string };
+      if (requestId !== latestRequest.current) return;
+      if (!response.ok || !result.summary || !result.date || !result.today) throw new Error(result.error || "無法讀取營業統計。");
+      setStats({ date: result.date, today: result.today, summary: result.summary });
+      setToday(result.today);
+    } catch (cause) {
+      if (requestId !== latestRequest.current) return;
+      setStats(null);
+      setError(cause instanceof Error ? cause.message : "無法讀取營業統計。");
+    } finally {
+      if (requestId === latestRequest.current) setLoading(false);
+    }
+  }, [router, tenantId, canView, date]);
+
+  // Another day or store: clear the old numbers so they are never read as the new ones.
+  useEffect(() => {
+    setStats(null);
+    setError("");
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    const refreshWhenVisible = () => { if (document.visibilityState === "visible") void load(); };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => document.removeEventListener("visibilitychange", refreshWhenVisible);
+  }, [load]);
+
+  function chooseDate(next: string) {
+    setDate(next === today ? "" : next);
+  }
+
+  async function signOut() {
+    await signOutMerchant();
+    router.replace("/merchant/login"); router.refresh();
+  }
+
+  const shownDate = date || today;
+  const isToday = Boolean(today) && shownDate === today;
+  const summary = stats?.summary;
+
+  return <main className="merchant-stats-shell">
+    <header className="merchant-stats-header"><Link href="/" className="merchant-stats-brand">好在有食光 <span>店家管理</span></Link>
+      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
+    <section className="merchant-stats-intro"><span>DAILY SALES</span><h1>營業統計</h1><p>每天幾單、賣多少錢、哪道菜賣最好。</p>
+      {memberships.length > 1 && <label>管理店家<select value={tenantId} onChange={event => setTenantId(event.target.value)}>{memberships.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}</select></label>}
+      {membership?.tenants && <small>目前店家：{membership.tenants.name}</small>}
+    </section>
+    {tenantId && canView && <section className="stats-toolbar" aria-label="選擇日期">
+      <button type="button" disabled={!shownDate} onClick={() => chooseDate(shiftStatsDate(shownDate, -1))}>前一天</button>
+      <input type="date" aria-label="統計日期" value={shownDate} max={today || undefined} onChange={event => chooseDate(event.target.value)} />
+      <button type="button" disabled={!shownDate || isToday} onClick={() => chooseDate(shiftStatsDate(shownDate, 1))}>後一天</button>
+      {!isToday && <button type="button" onClick={() => setDate("")}>回到今天</button>}
+      <button type="button" className="stats-refresh" disabled={loading} onClick={() => void load()}>{loading ? "更新中…" : "重新整理"}</button>
+    </section>}
+    {error && <p className="stats-error" role="alert">{error}</p>}
+    {summary && stats ? <>
+      <h2 className="stats-day">{stats.date === stats.today ? "今天 · " : ""}{dayLabel(stats.date)}</h2>
+      <section className="stats-cards" aria-label="當日營業數字">
+        <div className="stats-card"><span>訂單數</span><strong data-testid="stats-order-count">{summary.orderCount} 筆</strong></div>
+        <div className="stats-card is-main"><span>營業額</span><strong data-testid="stats-revenue">{money(summary.revenue)}</strong></div>
+        <div className="stats-card"><span>已收款</span><strong data-testid="stats-paid">{money(summary.paidAmount)}</strong></div>
+        <div className="stats-card"><span>未收款{summary.unpaidCount > 0 ? `（${summary.unpaidCount} 筆）` : ""}</span><strong data-testid="stats-unpaid">{money(summary.unpaidAmount)}</strong></div>
+      </section>
+      {(summary.pendingCount > 0 || summary.cancelledCount > 0) && <ul className="stats-excluded">
+        {summary.pendingCount > 0 && <li>還有 {summary.pendingCount} 筆待接單（{money(summary.pendingAmount)}），接單後才會算進來。</li>}
+        {summary.cancelledCount > 0 && <li>已取消 {summary.cancelledCount} 筆，不列入計算。</li>}
+        {summary.cancelledPaidCount > 0 && <li className="is-warning">其中 {summary.cancelledPaidCount} 筆已取消的訂單仍標記「已付款」（{money(summary.cancelledPaidAmount)}），請確認是否已退款給顧客。</li>}
+      </ul>}
+      <section className="stats-dishes">
+        <div className="stats-dishes-heading"><h2>熱賣菜色</h2><span>依賣出份數排序</span></div>
+        {summary.dishes.length === 0 ? <p className="stats-dishes-empty">這天還沒有賣出的餐點。</p> :
+          <ol>{summary.dishes.map((dish, index) => <li key={dish.key}><span className="stats-rank">{index + 1}</span><span className="stats-dish-name">{dish.name}</span><span className="stats-dish-quantity">{dish.quantity} 份</span><strong>{money(dish.amount)}</strong></li>)}</ol>}
+      </section>
+      <p className="stats-footnote">以顧客下單的日期計算（台灣時間 0 點到 24 點）。營業額包含已接單、製作中、可取餐與已完成的訂單，不論是否已付款；菜色金額含加購。已收款依訂單管理的「標記已付款」計算，僅供店內對帳。</p>
+    </> : loading ? <div className="stats-empty">正在載入…</div>
+      : error ? null
+        : !tenantId ? <div className="stats-empty">目前帳號尚未加入任何店家。</div>
+          : !canView ? <div className="stats-empty">只有店家負責人及管理者可以查看營業統計。</div> : null}
+  </main>;
+}
