@@ -1,0 +1,46 @@
+.merchant-stats-shell{max-width:900px;margin:0 auto;padding:25px 22px 55px;color:#29372f}
+.merchant-stats-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid #e7e5dc;padding-bottom:17px}
+.merchant-stats-brand{font:800 22px Georgia,serif;color:#194b3d;text-decoration:none;white-space:nowrap}
+.merchant-stats-brand span{font:12px sans-serif;color:#879184;margin-left:9px}
+.merchant-stats-header nav{display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+.merchant-stats-header nav a{font-size:12px;color:#526054;text-decoration:none}
+.merchant-stats-header button{padding:8px 12px;background:#fff;border:1px solid #dfe3da;border-radius:5px;color:#526054;cursor:pointer}
+.merchant-stats-intro{padding:30px 0 18px}
+.merchant-stats-intro>span{font-size:10px;letter-spacing:2px;color:#a1834e;font-weight:800}
+.merchant-stats-intro h1{font-size:30px;margin:7px 0}
+.merchant-stats-intro p{font-size:12px;color:#849084}
+.merchant-stats-intro small{display:block;margin-top:8px;color:#657166}
+.merchant-stats-intro label{display:grid;gap:6px;max-width:280px;margin-top:14px;font-size:11px}
+.merchant-stats-intro select{padding:9px;border:1px solid #dfe3da;border-radius:5px;background:#fff}
+.stats-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:11px 13px;border:1px solid #e7eae2;border-radius:7px;background:#fbfcf9}
+.stats-toolbar button{border:1px solid #d8dfd5;border-radius:6px;background:#fff;padding:10px 13px;color:#526054;font-size:12px;font-weight:700;cursor:pointer}
+.stats-toolbar button:disabled{opacity:.45;cursor:default}
+.stats-toolbar input{padding:9px;border:1px solid #dfe3da;border-radius:5px;background:#fff;font:inherit;font-size:16px}
+.stats-toolbar .stats-refresh{margin-left:auto}
+.stats-day{margin:22px 0 12px;font-size:16px}
+.stats-day small{margin-left:10px;color:#7f877c;font-size:11px;font-weight:400}
+.stats-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stats-card{display:grid;gap:8px;padding:16px;background:#fff;border:1px solid #e6e8df;border-radius:8px}
+.stats-card span{font-size:12px;color:#657166}
+.stats-card strong{font-size:24px;color:#194b3d;overflow-wrap:anywhere}
+.stats-card.is-main{background:#194b3d;border-color:#194b3d}
+.stats-card.is-main span{color:#d8e5dc}
+.stats-card.is-main strong{color:#fff}
+.stats-excluded{margin:12px 0 0;padding:11px 13px 11px 30px;border-radius:6px;background:#faf7ef;color:#7a6236;font-size:12px;line-height:1.8}
+.stats-excluded .is-warning{color:#a23c32;font-weight:700}
+.stats-dishes{margin-top:14px;padding:18px;background:#fff;border:1px solid #e6e8df;border-radius:8px}
+.stats-dishes-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.stats-dishes-heading h2{font-size:15px;margin:0}
+.stats-dishes-heading span{font-size:11px;color:#7f877c}
+.stats-dishes ol{list-style:none;margin:0;padding:0}
+.stats-dishes li{display:grid;grid-template-columns:28px minmax(0,1fr) auto 86px;align-items:center;gap:10px;padding:11px 0;border-top:1px solid #f0f0e9;font-size:14px}
+.stats-rank{font-weight:800;color:#a1834e}
+.stats-dish-name{overflow-wrap:anywhere}
+.stats-dish-quantity{font-weight:700;color:#194b3d}
+.stats-dishes li strong{text-align:right;font-weight:600;color:#526054}
+.stats-dishes-empty{margin:0;padding:22px 0;text-align:center;color:#7f877c;font-size:13px}
+.stats-footnote{margin-top:18px;color:#7f877c;font-size:11px;line-height:1.8}
+.stats-error{padding:11px 13px;border-radius:6px;font-size:12px;background:#fff1ee;color:#a23c32}
+.stats-retry{border:0;border-radius:6px;background:#194b3d;color:#fff;padding:11px 18px;font-size:13px;font-weight:700;cursor:pointer}
+.stats-empty{margin-top:14px;padding:40px;text-align:center;background:#fff;border:1px dashed #dfe3da;border-radius:8px;color:#7f877c;font-size:13px}
+@media(max-width:600px){.merchant-stats-shell{padding:15px 12px 38px}.merchant-stats-header nav{gap:10px}.merchant-stats-intro h1{font-size:26px}.stats-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.stats-card{padding:13px}.stats-card strong{font-size:20px}.stats-dishes{padding:14px}.stats-dishes li{grid-template-columns:22px minmax(0,1fr) auto 72px;gap:7px}.stats-toolbar .stats-refresh{margin-left:0}}

@@ -1,6 +1,7 @@
 export declare const STOREFRONT_POLL_INTERVAL_MS: number;
 export declare const ORDER_TRACKING_POLL_INTERVAL_MS: number;
 export declare const MERCHANT_ORDERS_POLL_INTERVAL_MS: number;
+export declare const MERCHANT_STATS_POLL_INTERVAL_MS: number;
 export declare const ACTIVE_ORDER_STATUSES: readonly string[];
 export declare const TERMINAL_ORDER_STATUSES: readonly string[];
 export declare const ACTIVE_ORDERS_WINDOW_MS: number;
