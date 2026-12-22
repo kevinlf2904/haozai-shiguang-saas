@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOutMerchant } from "@/lib/merchant-sign-out";
 import { PICKUP_INTERVALS } from "@/lib/pickup-time.mjs";
+import AnnouncementCard, { type AnnouncementSettings } from "./announcement-card";
 import "./settings.css";
 
 const days = [
@@ -17,7 +18,8 @@ type Day = typeof days[number]["key"];
 type Slot = { open: string; close: string };
 type Hours = Partial<Record<Day, Slot[]>>;
 type Membership = { tenant_id: string; role: string; tenants: { id: string; name: string; slug: string } | null };
-type Settings = {
+type Settings = AnnouncementSettings & {
+  tenant_id?: string;
   is_accepting_orders: boolean; prep_time_minutes: number; weekly_hours: Hours; closed_dates: string[];
   // NULL: customers cannot choose a pickup time. Missing: the database does not have the setting yet.
   pickup_interval_minutes?: number | null;
@@ -136,6 +138,8 @@ export default function MerchantSettingsPage() {
     {error && <p className="settings-error" role="alert">{error}</p>}
     {notice && <p className="settings-notice" role="status">{notice}</p>}
     {loading ? <div className="settings-empty">正在載入…</div> : !tenantId ? <div className="settings-empty">目前帳號尚未加入任何店家。</div> : !canManage ? <div className="settings-empty">只有店家負責人及管理者可以修改營業設定。</div> : <>
+      {settings.tenant_id && settings.announcement !== undefined && <AnnouncementCard key={settings.tenant_id} tenantId={settings.tenant_id} saved={settings}
+        onSaved={saved => setSettings(current => current.tenant_id === settings.tenant_id ? { ...current, ...saved } : current)} />}
       <section className="settings-card order-toggle-card"><div><h2>線上接單</h2><p>暫停接單會立即阻止新的顧客訂單，既有訂單不受影響。</p></div>
         <button className={settings.is_accepting_orders ? "accepting" : "paused"} onClick={() => { setAcceptingTouched(true); setSettings(s => ({ ...s, is_accepting_orders: !s.is_accepting_orders })); }}>{settings.is_accepting_orders ? "接單中 · 點擊暫停" : "已暫停 · 點擊恢復"}</button></section>
       <section className="settings-card"><div className="settings-heading"><h2>每週營業時間</h2><span>台灣時間 UTC+8 · 每日最多兩個時段</span></div>

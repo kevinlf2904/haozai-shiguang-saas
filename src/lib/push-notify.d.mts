@@ -37,6 +37,9 @@ export function notifyNewOrder(input: {
   env?: NodeJS.ProcessEnv;
   sender?: PushSender;
 }): Promise<PushSendResult | { skipped: string }>;
+export function notifyCustomerCancelled(input: {
+  supabase: AnySupabase; orderId: string; env?: NodeJS.ProcessEnv; sender?: PushSender;
+}): Promise<PushSendResult | { skipped: string }>;
 export function sendOpsAlert(input: {
   kind: string;
   title: string;

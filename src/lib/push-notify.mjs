@@ -137,6 +137,40 @@ export async function sendPushToSubscriptions(supabase, subscriptions, payload, 
   return result;
 }
 
+/** Every device of every member of a store; null when the store has no members. */
+async function storeDevices(supabase, tenantId) {
+  const { data: members } = await supabase.from("memberships").select("user_id").eq("tenant_id", tenantId);
+  const userIds = (members || []).map(member => member.user_id);
+  if (userIds.length === 0) return null;
+  const { data } = await supabase.from("push_subscriptions")
+    .select("id,endpoint,p256dh,auth_secret,failure_count").in("user_id", userIds);
+  return data || [];
+}
+
+/**
+ * Tells the store that the customer cancelled. Same tag as the new-order push, so on
+ * the device it takes the place of "new order". Never throws.
+ */
+export async function notifyCustomerCancelled({ supabase, orderId, env = process.env, sender = webpush }) {
+  try {
+    if (!getVapidConfig(env)) return { skipped: "not_configured" };
+    const { data: order } = await supabase.from("orders")
+      .select("order_number,tenants!orders_tenant_id_fkey(id,name)").eq("id", orderId).maybeSingle();
+    if (!order?.tenants) return { skipped: "order_not_found" };
+    const devices = await storeDevices(supabase, order.tenants.id);
+    if (!devices) return { skipped: "no_members" };
+    return await sendPushToSubscriptions(supabase, devices, {
+      title: `${order.tenants.name}｜客人取消訂單 #${order.order_number}`,
+      body: "客人自己取消了，請不要製作。",
+      url: "/merchant/orders",
+      tag: `order-${orderId}`,
+    }, env, sender);
+  } catch (error) {
+    console.error("cancel_push_failed", JSON.stringify({ message: String(error?.message || error).slice(0, 200) }));
+    return { skipped: "error" };
+  }
+}
+
 /**
  * Pushes "new order" to every device of every member of the order's store.
  * Claims order_push_notifications first, so an idempotent checkout replay
@@ -162,16 +196,12 @@ export async function notifyNewOrder({ supabase, tenantSlug, order, env = proces
       .eq("slug", tenantSlug).maybeSingle();
     if (!tenant) return { skipped: "tenant_not_found" };
 
-    const { data: members } = await supabase.from("memberships").select("user_id").eq("tenant_id", tenant.id);
-    const userIds = (members || []).map(member => member.user_id);
-    if (userIds.length === 0) return { skipped: "no_members" };
-
-    const { data: subscriptions } = await supabase.from("push_subscriptions")
-      .select("id,endpoint,p256dh,auth_secret,failure_count").in("user_id", userIds);
+    const devices = await storeDevices(supabase, tenant.id);
+    if (!devices) return { skipped: "no_members" };
 
     const total = Number(order.total || 0);
     const pickupTime = formatPickupTime(order.requested_pickup_at);
-    return await sendPushToSubscriptions(supabase, subscriptions || [], {
+    return await sendPushToSubscriptions(supabase, devices, {
       title: `${tenant.name}｜新訂單 #${order.order_number}`,
       body: `金額 ${total} 元，${pickupTime ? `${pickupTime} 取餐，` : ""}請到接單頁確認。`,
       url: "/merchant/orders",

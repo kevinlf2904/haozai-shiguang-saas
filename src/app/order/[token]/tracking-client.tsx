@@ -11,6 +11,7 @@ import {
 } from "@/lib/polling-policy.mjs";
 import { trackingStepMarker } from "@/lib/storefront-display.mjs";
 import { formatPickupTime } from "@/lib/pickup-time.mjs";
+import CancelOrder from "./cancel-order";
 import ReadyNotice from "./ready-notice";
 import "./tracking.css";
 
@@ -22,7 +23,9 @@ type Order = {
   fulfillment: "takeaway" | "dine_in";
   table_label: string | null;
   created_at: string;
-  tenants?: { name: string; slug: string } | null;
+  tenants?: { name: string; slug: string; phone?: string | null } | null;
+  // Missing until the database can record a customer's own cancellation.
+  customer_cancelled_at?: string | null;
   requested_pickup_at?: string | null; due_at?: string | null;
   order_items: { id: string; product_name: string; unit_price: number; quantity: number; line_total: number; note?: string; order_item_options?: { group_name: string; option_name: string; price_delta: number }[] }[];
 };
@@ -47,11 +50,14 @@ export default function OrderTrackingClient() {
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const refreshInFlight = useRef(false);
+  const refreshQueued = useRef(false);
 
   const isTerminal = isTerminalOrderStatus(order?.status);
 
+  const refreshRef = useRef<() => void>(() => {});
   const refresh = useCallback(async () => {
-    if (refreshInFlight.current) return;
+    // The answer on its way may be from before a cancellation, so ask once more after it.
+    if (refreshInFlight.current) { refreshQueued.current = true; return; }
     refreshInFlight.current = true;
     try {
       const response = await fetch("/api/orders/" + encodeURIComponent(token), {
@@ -68,8 +74,10 @@ export default function OrderTrackingClient() {
     } finally {
       setLoading(false);
       refreshInFlight.current = false;
+      if (refreshQueued.current) { refreshQueued.current = false; refreshRef.current(); }
     }
   }, [token]);
+  refreshRef.current = () => { void refresh(); };
 
   useEffect(() => {
     if (!tokenPattern.test(token)) {
@@ -98,6 +106,7 @@ export default function OrderTrackingClient() {
 
   const currentIndex = order ? progress.indexOf(order.status as typeof progress[number]) : -1;
   const statusSubtitle = !order ? ""
+    : order.customer_cancelled_at ? "店家不會製作這些餐點。想再點餐可以回到菜單。"
     : order.status === "cancelled" ? "如需協助，請直接聯絡店家。"
     : order.status === "completed" ? "訂單已完成，感謝您的訂購。"
     : "訂單狀態會於此頁開啟時每 20 秒自動更新。";
@@ -116,7 +125,7 @@ export default function OrderTrackingClient() {
           order ? <>
             <div className="tracking-number">訂單編號 <strong>#{order.order_number}</strong></div>
             <div className={`tracking-status ${order.status}`} role="status">
-              <strong>{statusLabels[order.status]}</strong>
+              <strong>{order.customer_cancelled_at ? "您已取消這筆訂單" : statusLabels[order.status]}</strong>
               <span>{statusSubtitle}</span>
             </div>
             {WAITING_ORDER_STATUSES.includes(order.status) && <ReadyNotice token={token} />}
@@ -141,6 +150,8 @@ export default function OrderTrackingClient() {
                 <span>{item.product_name} × {item.quantity}{item.order_item_options?.length ? <small className="tracking-item-options">{item.order_item_options.map(option => option.group_name + "：" + option.option_name).join(" · ")}</small> : null}{item.note && <small className="tracking-item-note">備註：{item.note}</small>}</span><strong>{money(item.line_total)}</strong>
               </div>)}
             </div>
+            {WAITING_ORDER_STATUSES.includes(order.status) && <CancelOrder token={token} phone={order.tenants?.phone || null} onChanged={refresh}
+              canCancel={order.status === "pending" && order.payment_status === "unpaid" && order.customer_cancelled_at !== undefined} />}
             {order.tenants && <Link className="tracking-menu-link" href={"/store/" + order.tenants.slug}>回到{order.tenants.name}的菜單</Link>}
             {updatedAt && <p className="tracking-updated">最後更新：{updatedAt.toLocaleTimeString("zh-TW")}</p>}
             {error && !isTerminal && <p className="tracking-inline-error">{error}，系統會繼續嘗試更新。</p>}

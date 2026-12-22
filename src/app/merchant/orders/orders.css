@@ -14,3 +14,4 @@
 @media(max-width:600px){.merchant-orders-intro{flex-wrap:wrap;gap:14px}.merchant-orders-intro-actions{width:100%}.add-order-link{flex:1;text-align:center}}
 .order-item-note{display:block;width:fit-content;margin-top:5px;padding:4px 8px;border-radius:4px;background:#fdf3dc;color:#8a5a12;font-size:12px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}
 .merchant-orders-notice{padding:11px 13px;border-radius:6px;background:#eef5ef;color:#245c3e;font-size:12px}
+.new-order-banner.is-cancelled{border-color:#e9c2bb;border-left-color:#a23c32;background:#fbefec;color:#8c2f26}.new-order-banner.is-cancelled span,.new-order-banner.is-cancelled button{color:#8c2f26}

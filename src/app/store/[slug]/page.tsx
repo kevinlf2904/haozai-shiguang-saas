@@ -74,6 +74,7 @@ export default function StorefrontPage() {
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(null);
   // False until the database can store a note for each dish.
   const [itemNotes, setItemNotes] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsError, setSettingsError] = useState(false);
@@ -142,7 +143,7 @@ export default function StorefrontPage() {
         const response = await fetch("/api/store-settings?slug=" + encodeURIComponent(params.slug), { cache: "no-store" });
         const result = await response.json() as {
           tenant?: StoreTenant; settings?: StoreSettings; categories?: StoreCategory[]; products?: Omit<MenuItem, "modifierGroups">[];
-          modifierGroupsByProduct?: Record<string, ModifierGroup[]>; itemNotes?: boolean;
+          modifierGroupsByProduct?: Record<string, ModifierGroup[]>; itemNotes?: boolean; announcement?: string;
         };
         if (!response.ok || !result.settings || !result.tenant) throw new Error("storefront_unavailable");
         if (!active) return;
@@ -153,6 +154,7 @@ export default function StorefrontPage() {
         setTenant(result.tenant);
         setStoreSettings(result.settings);
         setItemNotes(Boolean(result.itemNotes));
+        setAnnouncement(result.announcement || "");
         setCategories(nextCategories);
         setMenuItems(nextProducts);
         // Keep an open options dialog in step with the latest menu (e.g. a dish just sold out).
@@ -401,6 +403,7 @@ export default function StorefrontPage() {
   return <main className="order-shell">
     <header className="store-header"><Link className="store-brand" href="/">好在有食光</Link><span className="store-header-note">線上點餐 · PICK UP SOMETHING GOOD</span><button className="cart-mobile" onClick={() => setShowCart(!showCart)} aria-label="開啟購物車">購物車 <b>{count}</b></button></header>
     <section className="store-hero"><div className="store-hero-copy"><span className="eyebrow">{tenant?.area_label?.trim() || "線上點餐 · 到店取餐"}</span><h1>{tenant?.name || "好在有食光店家"}</h1><p>{tenant?.tagline?.trim() || "線上選好餐點，送出後到店取餐、現場付款。"}</p><div className="store-meta"><span>⌖ {tenant?.address || "店家地址尚未設定"}</span>{tenant?.phone && <a href={"tel:" + tenant.phone}>☎ {tenant.phone}</a>}</div><div className={"store-order-status " + (settingsLoading ? "loading" : isOpenNow ? "open" : "closed")} role="status">{settingsLoading ? "正在確認營業狀態…" : settingsError ? "營業資訊暫時無法讀取" : isOpenNow ? "線上接單中 · 預計備餐 " + (storeSettings?.prep_time_minutes ?? 20) + " 分鐘" : "目前暫停線上接單"}</div></div><div className="hero-stamp"><span>好在有食光</span><b>GOOD<br/>FOOD<br/>GOOD DAY</b></div></section>
+    {announcement && <p className="store-announcement" role="status"><span>店家公告</span><b>{announcement}</b></p>}
     {scannedTable && fulfillment === "dine_in" && tableLabel === scannedTable && <p className="store-table-note"><strong>內用 · 桌號 {scannedTable}</strong><span>已幫您填好桌號，要換桌或改外帶，送出前都可以改。</span></p>}
     {interrupted&&!locked&&<section className="checkout-interrupted" role="alert"><strong>上一筆訂單可能已經送出</strong><span>剛才送出訂單時沒有收到結果，還不確定有沒有成立。{tenant?.phone?<>請先打電話 <a href={"tel:"+tenant.phone}>{tenant.phone}</a> 向店家確認，避免重複點餐。</>:"請先向店家確認，避免重複點餐。"}</span><div><button type="button" onClick={()=>settleInterrupted(true)}>訂單有成立，清空購物車</button><button type="button" onClick={()=>settleInterrupted(false)}>沒有成立，我要重新送出</button></div></section>}
     {cartNotice&&<p className="cart-notice" role="status"><span>{cartNotice}</span><button type="button" onClick={()=>setCartNotice("")}>知道了</button></p>}
@@ -420,7 +423,7 @@ export default function StorefrontPage() {
           <label className="field-label">{itemNotes?"整張訂單的備註（選填）":"備註（選填）"}<textarea value={note} onChange={e=>{invalidateCheckoutAttempt();setNote(e.target.value);}} placeholder={itemNotes?"例如：餐具不用、請分開裝":"例如：不要香菜、餐具不用..."} rows={2}/></label>
         </fieldset>
         <div className="cart-total"><span>商品小計</span><strong>{money(subtotal)}</strong></div>
-        {confirmedOrder?<div className="checkout-result" role="status"><strong>訂單已建立</strong><b>訂單編號 #{confirmedOrder.order_number}</b><span>應付金額 {money(confirmedOrder.total)}</span>{confirmedOrder.requested_pickup_at&&<p className="checkout-pickup">取餐時間 {formatPickupTime(confirmedOrder.requested_pickup_at)}</p>}<small>目前僅支援現場付款。請使用下方專屬連結查看訂單進度。</small><Link className="track-order-link" href={"/order/"+confirmedOrder.tracking_token}>查看訂單進度 →</Link><button onClick={()=>setConfirmedOrder(null)}>繼續點餐</button></div>:<><button className="checkout-button" onClick={submitOrder} disabled={submitting||(!unconfirmed&&(interrupted||settingsLoading||settingsError||!isOpenNow||cart.length===0||cart.some(line=>line.invalid)))}>{submitting?"正在送出…":unconfirmed?"確認這筆訂單":"送出訂單"} <span>→</span></button>{interrupted&&!locked&&<p className="checkout-retry">請先處理頁面上方「上一筆訂單可能已經送出」的提醒。</p>}{checkoutError&&<p className="checkout-error" role="alert">{checkoutError}</p>}{unconfirmed&&!submitting&&<p className="checkout-retry" role="status">這筆訂單可能已經送出。請按「確認這筆訂單」，不會重複下單；若一直無法確認，請直接聯絡店家。</p>}{!LEGAL_PAGES_DRAFT&&<p className="checkout-consent">送出訂單即表示您同意<Link href="/terms">服務條款</Link>，並已閱讀<Link href="/privacy">隱私權政策</Link>。</p>}<p className="checkout-hint">{settingsLoading?"正在確認店家營業狀態…":settingsError?"暫時無法確認營業資訊，請稍後重試。":!isOpenNow?"店家目前未開放線上接單，您可以先瀏覽菜單。":"預計備餐時間約 "+(storeSettings?.prep_time_minutes??20)+" 分鐘。送出後會建立待確認訂單；目前僅支援現場付款。"}</p></>}
+        {confirmedOrder?<div className="checkout-result" role="status"><strong>訂單已建立</strong><b>訂單編號 #{confirmedOrder.order_number}</b><span>應付金額 {money(confirmedOrder.total)}</span>{confirmedOrder.requested_pickup_at&&<p className="checkout-pickup">取餐時間 {formatPickupTime(confirmedOrder.requested_pickup_at)}</p>}<small>目前僅支援現場付款。請使用下方專屬連結查看訂單進度，店家接單前也可以在那裡自己取消。</small><Link className="track-order-link" href={"/order/"+confirmedOrder.tracking_token}>查看訂單進度 →</Link><button onClick={()=>setConfirmedOrder(null)}>繼續點餐</button></div>:<><button className="checkout-button" onClick={submitOrder} disabled={submitting||(!unconfirmed&&(interrupted||settingsLoading||settingsError||!isOpenNow||cart.length===0||cart.some(line=>line.invalid)))}>{submitting?"正在送出…":unconfirmed?"確認這筆訂單":"送出訂單"} <span>→</span></button>{interrupted&&!locked&&<p className="checkout-retry">請先處理頁面上方「上一筆訂單可能已經送出」的提醒。</p>}{checkoutError&&<p className="checkout-error" role="alert">{checkoutError}</p>}{unconfirmed&&!submitting&&<p className="checkout-retry" role="status">這筆訂單可能已經送出。請按「確認這筆訂單」，不會重複下單；若一直無法確認，請直接聯絡店家。</p>}{!LEGAL_PAGES_DRAFT&&<p className="checkout-consent">送出訂單即表示您同意<Link href="/terms">服務條款</Link>，並已閱讀<Link href="/privacy">隱私權政策</Link>。</p>}<p className="checkout-hint">{settingsLoading?"正在確認店家營業狀態…":settingsError?"暫時無法確認營業資訊，請稍後重試。":!isOpenNow?"店家目前未開放線上接單，您可以先瀏覽菜單。":"預計備餐時間約 "+(storeSettings?.prep_time_minutes??20)+" 分鐘。送出後會建立待確認訂單；目前僅支援現場付款。"}</p></>}
       </aside>
     </div>
     {selectedProduct&&<ModifierDialog key={selectedProduct.id} item={selectedProduct} disabled={!isOpenNow||locked} onClose={()=>setSelectedProduct(null)} onAdd={selections=>{addConfigured(selectedProduct,selections);setSelectedProduct(null);setShowCart(true);}}/>}

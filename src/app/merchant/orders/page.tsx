@@ -23,6 +23,7 @@ type MerchantOrder = {
   fulfillment: "takeaway" | "dine_in"; table_label: string | null; note: string;
   status: OrderStatus; payment_status: string; total: number; created_at: string;
   requested_pickup_at?: string | null; due_at?: string | null;
+  customer_cancelled_at?: string | null;
   source?: "online" | "phone" | "walk_in";
   order_items: OrderItem[];
 };
@@ -79,7 +80,9 @@ export default function MerchantOrdersPage() {
   const [notice, setNotice] = useState("");
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [newOrderIds, setNewOrderIds] = useState<string[]>([]);
+  const [cancelledNumbers, setCancelledNumbers] = useState<number[]>([]);
   const seenOrderIds = useRef<Set<string> | null>(null);
+  const pendingOrderIds = useRef<Set<string>>(new Set());
   const scopeRef = useRef<MerchantOrdersScope>("active");
   const alertsEnabledRef = useRef(false);
   const audioContext = useRef<AudioContext | null>(null);
@@ -151,6 +154,13 @@ export default function MerchantOrdersPage() {
           }
         }
       }
+      // Orders the store saw waiting here and the customer has cancelled since.
+      const withdrawn = nextOrders.filter(order => order.customer_cancelled_at && pendingOrderIds.current.has(order.id));
+      if (withdrawn.length > 0) {
+        setCancelledNumbers(current => Array.from(new Set([...withdrawn.map(order => order.order_number), ...current])));
+        setNewOrderIds(current => current.filter(id => !withdrawn.some(order => order.id === id)));
+      }
+      pendingOrderIds.current = new Set(nextOrders.filter(order => order.status === "pending").map(order => order.id));
       seenOrderIds.current = new Set(nextOrders.map(order => order.id));
       setOrders(nextOrders);
     } catch (cause) {
@@ -247,7 +257,11 @@ export default function MerchantOrdersPage() {
         body: JSON.stringify({ orderId: order.id, ...change }),
       });
       const result = await response.json() as { error?: string; customerNotice?: string };
-      if (!response.ok) throw new Error(result.error || fallbackError);
+      if (!response.ok) {
+        // Somebody else, or the customer, changed the order first: show how it stands now.
+        if (response.status === 409) await loadOrders();
+        throw new Error(result.error || fallbackError);
+      }
       if ("status" in change && change.status === "ready" && (!order.source || order.source === "online")) {
         setNotice(`訂單 #${order.order_number}：${readyNotices[result.customerNotice || "none"]}`);
       }
@@ -317,6 +331,11 @@ export default function MerchantOrdersPage() {
       <span>請查看下方待接單項目</span>
       <button type="button" onClick={() => setNewOrderIds([])}>知道了</button>
     </div>}
+    {cancelledNumbers.length > 0 && <div className="new-order-banner is-cancelled" role="status">
+      <strong>客人取消了訂單 {cancelledNumbers.map(number => "#" + number).join("、")}</strong>
+      <span>請不要製作</span>
+      <button type="button" onClick={() => setCancelledNumbers([])}>知道了</button>
+    </div>}
     <nav className="order-filters" aria-label="訂單狀態篩選">
       {(["all","pending","accepted","preparing","ready","completed","cancelled"] as const).map(value =>
         <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>
@@ -334,7 +353,7 @@ export default function MerchantOrdersPage() {
           const action = nextAction[order.status];
           return <article className={"merchant-order-card" + (newOrderIds.includes(order.id) ? " is-new-order" : "")} key={order.id}>
             <div className="merchant-order-top">
-              <div><span className="merchant-order-number">訂單 #{order.order_number}</span><span className={"order-status status-" + order.status}>{labels[order.status]}</span>{order.source && order.source !== "online" && <span className="order-source">{STORE_ORDER_SOURCES[order.source]}</span>}</div>
+              <div><span className="merchant-order-number">訂單 #{order.order_number}</span><span className={"order-status status-" + order.status}>{order.customer_cancelled_at ? "客人取消" : labels[order.status]}</span>{order.source && order.source !== "online" && <span className="order-source">{STORE_ORDER_SOURCES[order.source]}</span>}</div>
               <time dateTime={order.created_at}>{new Date(order.created_at).toLocaleString("zh-TW", { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hour12:false })}</time>
             </div>
             <div className="merchant-order-customer"><strong>{order.customer_name}</strong>{order.customer_phone && <a href={"tel:" + order.customer_phone}>{order.customer_phone}</a>}<span>{order.fulfillment === "dine_in" ? "內用 · " + (order.table_label || "未填桌號") : "外帶"}</span></div>

@@ -6,6 +6,7 @@ import {
   MAX_PUSH_FAILURES,
   sendPushToSubscriptions,
   settleWithin,
+  notifyCustomerCancelled,
   notifyNewOrder,
   parseOpsAlertEmails,
   resetOpsAlertThrottle,
@@ -219,4 +220,24 @@ test("endpoints that keep failing or are not push services get removed", async (
   assert.equal(sender.sent.length, 2, "non push-service endpoint must never be contacted");
   const deleted = supabase.calls.filter(call => call.op === "delete").map(call => call.filters[0][2]).sort();
   assert.deepEqual(deleted, ["a", "c"]);
+});
+
+test("a customer's cancellation takes the place of the new-order notification on the store's devices", async () => {
+  const supabase = fakeSupabase({
+    orders: () => ({ data: { order_number: 42, customer_name: "王小明", tenants: { id: "t1", name: "老張麵店" } }, error: null }),
+    memberships: () => ({ data: [{ user_id: "u1" }], error: null }),
+    push_subscriptions: () => ({ data: [{ id: "s1", endpoint: "https://fcm.googleapis.com/fcm/send/1", p256dh: "k", auth_secret: "a" }], error: null }),
+  });
+  const sender = fakeSender();
+  assert.deepEqual(await notifyCustomerCancelled({ supabase, orderId: "order-1", env, sender }), { sent: 1, failed: 0, removed: 0 });
+  assert.deepEqual(sender.sent[0].payload, {
+    title: "老張麵店｜客人取消訂單 #42", body: "客人自己取消了，請不要製作。", url: "/merchant/orders", tag: "order-order-1",
+  });
+  assert.deepEqual(supabase.calls.find(call => call.table === "memberships").filters, [["eq", "tenant_id", "t1"]]);
+});
+
+test("cancelling never fails because of the notification", async () => {
+  const broken = { from() { throw new Error("database is down"); } };
+  assert.deepEqual(await notifyCustomerCancelled({ supabase: broken, orderId: "order-1", env, sender: fakeSender() }), { skipped: "error" });
+  assert.deepEqual(await notifyCustomerCancelled({ supabase: broken, orderId: "order-1", env: {} }), { skipped: "not_configured" });
 });

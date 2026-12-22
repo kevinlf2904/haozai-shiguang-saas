@@ -5,6 +5,7 @@ import { compareModifierAssignments } from "@/lib/storefront-display.mjs";
 import { isSoldOutColumnUnavailable, isSoldOutToday } from "@/lib/store-hours.mjs";
 import { selectWithPickupColumns } from "@/lib/pickup-time.mjs";
 import { selectWithOptionalColumn } from "@/lib/optional-columns.mjs";
+import { currentAnnouncement, selectWithAnnouncement } from "@/lib/announcement.mjs";
 import { canStoreItemNotes } from "@/lib/item-notes.mjs";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { photoUrl } from "@/lib/product-photo.mjs";
@@ -50,9 +51,9 @@ export async function GET(request: NextRequest) {
   const tenantId = tenant.id;
   const [{ data: settings, error: settingsError }, { data: categories, error: categoriesError }, itemNotes] = await Promise.all([
     // Before the pickup-time migration customers only see 盡快.
-    selectWithPickupColumns(columns => supabase.from("store_settings").select(columns)
+    selectWithAnnouncement(announced => selectWithPickupColumns(columns => supabase.from("store_settings").select(columns)
       .eq("tenant_id", tenantId).maybeSingle(),
-    "pickup_interval_minutes", "is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates"),
+    "pickup_interval_minutes", announced), "is_accepting_orders,prep_time_minutes,weekly_hours,closed_dates"),
     supabase.from("categories").select("id,name,sort_order,is_active")
       .eq("tenant_id", tenant.id).eq("is_active", true).order("sort_order").order("name"),
     itemNotesEnabled(),
@@ -129,6 +130,7 @@ export async function GET(request: NextRequest) {
       tagline: tenant.tagline ?? null,
     },
     settings: settings || { is_accepting_orders: true, prep_time_minutes: 20, weekly_hours: {}, closed_dates: [] },
+    announcement: currentAnnouncement(settings),
     categories: categories || [],
     products,
     modifierGroupsByProduct,
