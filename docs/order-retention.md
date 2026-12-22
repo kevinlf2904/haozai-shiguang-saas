@@ -8,7 +8,9 @@
 - Devices waiting for a ready notification (`order_ready_subscriptions`): deleted when the notification is sent or the order is cancelled, otherwise after 24 hours.
 - Each tenant cleanup call deletes at most 500 stale rows from each table. The scheduled all-tenant function applies that bounded cleanup once per tenant.
 
-This cleanup does **not** delete orders, order items, customer names, customer phone numbers, order notes, or public order-tracking links. Those records need a separately approved business/legal retention policy before any deletion is implemented.
+This cleanup does **not** delete orders, order items, customer names, customer phone numbers, order notes, or public order-tracking links.
+
+The privacy policy (`src/app/privacy/page.tsx`) promises that customer names, phone numbers and notes (order notes and per-item notes) are removed 2 years after the order was placed. **That removal is not implemented yet.** It must be running before the first order turns 2 years old (December 2028), and needs its own migration and approval because it changes production order data. If the period changes, update the policy page and this document together.
 
 ## Scheduled execution
 
