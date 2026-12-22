@@ -81,7 +81,7 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 - `store_settings.pickup_interval_minutes` 是間隔（10／15／20／30），設為 `NULL` 就關閉這家店的取餐時間選擇。店家在「營業設定」的「外帶取餐時間」自己調整；新店家與既有店家預設都是開放、15 分鐘一格。
 - `orders.requested_pickup_at` 是顧客選的時間（`NULL` 為盡快），`orders.due_at` 是應出餐時間；接單頁「依出餐順序排列」先列待接單，再依 `due_at` 排製作中的單，選擇記在該裝置。
 - Migration `20261222000200_order_pickup_time.sql` 未套用前，程式會自動退回舊欄位，點餐、接單與訂單查詢照常運作，只是不顯示取餐時間。
-- 要停用時，在「營業設定」選「不開放」即可，不必動資料庫。若一定要退回舊的下單函式：先把所有店家的 `pickup_interval_minutes` 設為 `NULL`，再於同一個交易內 `drop function` 12 個參數的 `create_public_order`，並重新執行 `20261222000100_product_sold_out_today.sql`（可重複執行，會重建 11 個參數的版本與權限）。新增的欄位保留即可。
+- 要停用時，在「營業設定」選「不開放」即可，不必動資料庫。若一定要退回舊的下單函式：先把所有店家的 `pickup_interval_minutes` 設為 `NULL`，再於同一個交易內 `drop function` 12 個參數的 `create_public_order`，並重新執行 `20261222000100_product_sold_out_today.sql`（可重複執行，會重建 11 個參數的版本與權限）。這樣做也會一併退回「送單上限」的舊規則（10 分鐘 20 筆）。新增的欄位保留即可。
 
 ## 送單上限
 
@@ -89,7 +89,7 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 - 網路指對外的 IPv4 位址或 IPv6 的 /64 網段（`src/lib/trusted-client-ip.mjs` 的 `clientNetwork`），只保存雜湊。桌號是顧客可以自己改的，不拿來判斷。
 - 同一支電話每 10 分鐘最多 5 筆，維持不變。超過任一上限都回 HTTP 429。
 - 兩個數字寫在 `create_public_order`，要調整請新增 migration；營運頁「點餐 QR Code」的說明文字也要一起改。
-- Migration `20261222000300_dine_in_order_limits.sql` 未套用前，程式照常運作，仍是原本 10 分鐘 20 筆的上限。要退回時，把 `20261222000200_order_pickup_time.sql` 裡 `create_public_order` 的那一段改成 `create or replace function` 重新執行即可；新增的 `order_id` 欄位保留不影響。
+- 上線順序：先套 `20261222000200_order_pickup_time.sql`，再套 `20261222000300_dine_in_order_limits.sql`（少了前者會直接報錯、不會改動資料庫），最後部署程式。先部署程式也能點餐，但套用前仍是原本 10 分鐘 20 筆的上限。要退回時，把 `20261222000200_order_pickup_time.sql` 裡 `create_public_order` 的那一段（從 `create function` 開始，不含前面的 `drop function`）改成 `create or replace function` 重新執行即可；新增的 `order_id` 欄位保留不影響。
 
 ## 資料保留排程
 

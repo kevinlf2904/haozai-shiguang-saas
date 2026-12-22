@@ -152,7 +152,7 @@ export default function MerchantQrPage() {
           {homeScreenApp && <p className="qr-help">你是從主畫面圖示開的，如果按列印沒有反應，請改用手機瀏覽器開啟這一頁。</p>}
           <p className="qr-help">沒有印表機的話，可以在列印畫面另存成 PDF，或按卡片下方的「存成圖片」，再拿去超商印。</p>
           <p className="qr-help">紙上如果多印了網址和日期，請在列印畫面把「頁首及頁尾」取消勾選。</p>
-          <p className="qr-help">店裡有提供 Wi-Fi 的話請留意：同一個網路 10 分鐘內，還沒接的單最多 30 筆，接了就不算，所以忙的時候請記得隨手接單。萬一超過，客人改用手機行動網路就能送出。</p>
+          <p className="qr-help">店裡有提供 Wi-Fi 的話請留意：同一個網路 10 分鐘內，還沒接的單最多 30 筆，接了就不算（取消的仍會算到滿 10 分鐘），所以忙的時候請記得隨手接單。萬一超過，客人改用手機行動網路就能送出。</p>
           <p className="qr-help">貼出去之前，請用一支沒登入過後台的手機掃掃看，確認客人打得開。</p>
           <p className="qr-address">客人會開啟：<a href={storeOrderUrl(origin, store.slug)} target="_blank" rel="noreferrer">{storeOrderUrl(origin, store.slug)}</a></p>
         </section>

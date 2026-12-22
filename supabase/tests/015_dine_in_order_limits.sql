@@ -32,6 +32,8 @@ declare
   v_first uuid;
   v_second uuid;
   v_order uuid;
+  v_other_store uuid;
+  v_status public.order_status;
   i integer;
 begin
   -- The seed store has no configured hours, so it is open at any time.
@@ -58,27 +60,47 @@ begin
   -- A replay of a stored order is answered even while the network is limited.
   if pg_temp.place_order(1, v_wifi) <> v_first then raise exception 'replay_failed_while_limited'; end if;
 
-  -- Each accepted order frees one place, in every later status.
+  -- Each accepted order frees one place, and only one.
   update public.orders set status = 'accepted' where id = v_first;
   if pg_temp.is_blocked(31, v_wifi) then raise exception 'accepted_order_still_counted'; end if;
   if not pg_temp.is_blocked(32, v_wifi) then raise exception 'one_acceptance_freed_too_much'; end if;
-  update public.orders set status = 'preparing' where id = v_first;
-  update public.orders set status = 'ready' where id = v_first;
-  update public.orders set status = 'completed' where id = v_first;
-  if not pg_temp.is_blocked(32, v_wifi) then raise exception 'later_status_changed_the_count'; end if;
 
-  -- Cancelling does not free a place, before or after acceptance.
+  -- The place stays free in every later status: the same 30 orders are waiting,
+  -- so one more acceptance must always leave room for exactly one more order.
+  i := 32;
+  foreach v_status in array array['preparing', 'ready', 'completed']::public.order_status[] loop
+    update public.orders set status = v_status where id = v_first;
+    if not pg_temp.is_blocked(i, v_wifi) then raise exception 'later_status_freed_too_much: %', v_status; end if;
+    select r.order_id into v_order from public.public_order_ip_limits r
+    join public.orders o on o.id = r.order_id
+    where r.ip_hash = v_wifi and o.status = 'pending' and o.id <> v_second limit 1;
+    update public.orders set status = 'accepted' where id = v_order;
+    if pg_temp.is_blocked(i, v_wifi) then raise exception 'later_status_was_counted: %', v_status; end if;
+    i := i + 1;
+  end loop;
+
+  -- Cancelling does not free a place; cancelling an accepted order takes it back.
   update public.orders set status = 'cancelled' where id = v_second;
-  if not pg_temp.is_blocked(32, v_wifi) then raise exception 'cancelled_order_freed_a_place'; end if;
+  if not pg_temp.is_blocked(i, v_wifi) then raise exception 'cancelled_order_freed_a_place'; end if;
+  update public.orders set status = 'cancelled' where id = v_order;
+  if (select count(*) from public.public_order_ip_limits r join public.orders o on o.id = r.order_id
+      where r.ip_hash = v_wifi and o.status in ('pending', 'cancelled')) <> 31 then
+    raise exception 'unexpected_waiting_order_count';
+  end if;
+  select r.order_id into v_order from public.public_order_ip_limits r
+  join public.orders o on o.id = r.order_id
+  where r.ip_hash = v_wifi and o.status = 'pending' limit 1;
+  update public.orders set status = 'accepted' where id = v_order;
+  if not pg_temp.is_blocked(i, v_wifi) then raise exception 'cancelled_after_acceptance_was_not_counted'; end if;
 
   -- A deleted order keeps its row and still counts as not accepted.
   delete from public.orders where id = v_second;
-  if not pg_temp.is_blocked(32, v_wifi) then raise exception 'deleted_order_freed_a_place'; end if;
+  if not pg_temp.is_blocked(i, v_wifi) then raise exception 'deleted_order_freed_a_place'; end if;
 
   -- With every order accepted at once, the total cap of 120 still applies.
   update public.orders o set status = 'accepted'
   from public.public_order_ip_limits r where r.order_id = o.id and r.ip_hash = v_wifi and o.status = 'pending';
-  for i in 32..120 loop
+  for i in 35..120 loop
     v_order := pg_temp.place_order(i, v_wifi);
     update public.orders set status = 'accepted' where id = v_order;
   end loop;
@@ -86,6 +108,12 @@ begin
     raise exception 'unexpected_network_row_count';
   end if;
   if not pg_temp.is_blocked(121, v_wifi) then raise exception 'total_was_not_limited'; end if;
+
+  -- The limits belong to one store: another store's orders from this network do not count.
+  insert into public.tenants(name, slug) values ('限流隔離測試店', 'limit-isolation') returning id into v_other_store;
+  insert into public.public_order_ip_limits(tenant_id, ip_hash)
+  select v_other_store, repeat('e5', 32) from generate_series(1, 120);
+  if pg_temp.is_blocked(1003, repeat('e5', 32)) then raise exception 'other_store_was_counted'; end if;
 
   -- Rows leave the window after 10 minutes.
   update public.public_order_ip_limits set created_at = now() - interval '11 minutes' where ip_hash = v_wifi;

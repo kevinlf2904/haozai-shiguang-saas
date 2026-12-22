@@ -4,6 +4,15 @@
 --   * at most 120 orders in total.
 -- Before this: 20 orders in total. The limit per phone number is unchanged.
 
+-- Needs 20261222000200_order_pickup_time.sql. Without it, the statement below
+-- would add a second create_public_order and checkout could not choose between them.
+do $$
+begin
+  if to_regprocedure('public.create_public_order(text,text,text,public.fulfillment_type,text,text,jsonb,uuid,text,text,text,timestamptz)') is null then
+    raise exception 'apply_20261222000200_order_pickup_time_first';
+  end if;
+end $$;
+
 -- Which order a row stands for, so its status can be looked up. NULL on rows
 -- written before this column; those count as not accepted until they expire.
 alter table public.public_order_ip_limits
