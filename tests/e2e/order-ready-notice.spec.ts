@@ -35,7 +35,7 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   // The address below belongs to nobody: the send itself is expected to fail.
   await page.addInitScript(() => {
     const endpoint = "https://fcm.googleapis.com/fcm/send/e2e-nobody";
-    const subscription = { endpoint, toJSON: () => ({ endpoint, keys: { p256dh: "e2e", auth: "e2e" } }) } as unknown as PushSubscription;
+    const subscription = { endpoint, unsubscribe: async () => { localStorage.removeItem("e2e_push"); return true; }, toJSON: () => ({ endpoint, keys: { p256dh: "e2e", auth: "e2e" } }) } as unknown as PushSubscription;
     PushManager.prototype.getSubscription = async () => localStorage.getItem("e2e_push") ? subscription : null;
     PushManager.prototype.subscribe = async () => { localStorage.setItem("e2e_push", "1"); return subscription; };
     Object.defineProperty(Notification, "permission", { configurable: true, get: () => localStorage.getItem("e2e_allowed") ? "granted" : "default" });

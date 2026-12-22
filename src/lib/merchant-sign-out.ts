@@ -15,13 +15,12 @@ export async function signOutMerchant() {
       const registration = await navigator.serviceWorker.getRegistration("/");
       const subscription = await registration?.pushManager?.getSubscription();
       if (subscription) {
-        const response = await fetch("/api/merchant/push", {
+        await fetch("/api/merchant/push", {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ endpoint: subscription.endpoint }),
         }).catch(() => undefined);
-        // Last resort only: it also ends a ready notification this device is waiting for.
-        if (!response?.ok) await subscription.unsubscribe().catch(() => false);
+        await subscription.unsubscribe().catch(() => false);
       }
     }
   } catch {

@@ -47,7 +47,7 @@ export default function MerchantSettingsPage() {
       if (!response.ok) throw new Error(result.error || "無法讀取店家資料。");
       const items = result.memberships || [];
       setMemberships(items);
-      const selected = target || tenantId || items[0]?.tenant_id || "";
+      const selected = target || items[0]?.tenant_id || "";
       if (!selected) return;
       setTenantId(selected);
       const detail = await fetch("/api/merchant/settings?tenantId=" + encodeURIComponent(selected), { cache: "no-store" });
@@ -57,8 +57,9 @@ export default function MerchantSettingsPage() {
       setAcceptingTouched(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "讀取營業設定失敗。"); }
     finally { setLoading(false); }
-  }, [router, tenantId]);
+  }, [router]);
 
+  // Once: a second load would throw away what the owner has started to change.
   useEffect(() => { void load(); }, [load]);
 
   function setSlot(day: Day, index: number, field: keyof Slot, value: string) {

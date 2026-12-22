@@ -1,12 +1,12 @@
 // Web Push in the browser, shared by the store's order screen and the customer's
-// tracking page. Both use one subscription per device; the server keeps separate
-// lists of who wants which notification. So having a subscription says nothing about
-// which ones were asked for, and turning one off must not unsubscribe.
+// tracking page. Both use the one subscription a device can have; the server keeps
+// separate lists of who wants which notification. So having a subscription does not
+// mean this device asked for a store's new orders; that is remembered below.
 
 import { readStored, writeStored } from "./browser-storage";
 
-// This device was signed up for a store's new orders.
 const STORE_PUSH_KEY = "haoshiguang_store_push";
+/** Somebody turned on a store's new-order notifications on this device. */
 export const wantsStorePush = () => readStored(STORE_PUSH_KEY) === "1";
 export const rememberStorePush = (wanted: boolean) => writeStored(STORE_PUSH_KEY, wanted ? "1" : null);
 
@@ -60,6 +60,8 @@ export async function ensurePushSubscription(publicKey: string) {
   const existing = await registration.pushManager.getSubscription();
   if (existing && isForKey(existing, key)) return existing;
   await existing?.unsubscribe();
+  // A new subscription is only for what is being turned on now.
+  rememberStorePush(false);
   return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
 }
 
