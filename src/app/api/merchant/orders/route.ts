@@ -44,11 +44,11 @@ const readOrders = (query: (columns: string) => PromiseLike<OrdersResult>) =>
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status });
 
 /** Tells the customer's phone when the food is ready; waits so the send is not cut off, but never for long. */
-async function tellCustomer(orderId: string, status: OrderStatus): Promise<ReadyNoticeResult> {
+async function tellCustomer(orderId: string, status: OrderStatus): Promise<ReadyNoticeResult | "unknown"> {
   if (status !== "ready" && status !== "cancelled") return "none";
   let supabase: ReturnType<typeof createSupabaseAdminClient>;
   try { supabase = createSupabaseAdminClient(); } catch { return "none"; }
-  if (status === "ready") return settleWithin(notifyOrderReady({ supabase, orderId }), NOTIFY_DEADLINE_MS, "failed" as const);
+  if (status === "ready") return settleWithin(notifyOrderReady({ supabase, orderId }), NOTIFY_DEADLINE_MS, "unknown" as const);
   await settleWithin(forgetReadyDevices({ supabase, orderId }), NOTIFY_DEADLINE_MS);
   return "none";
 }

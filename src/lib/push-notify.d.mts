@@ -47,6 +47,7 @@ export function sendOpsAlert(input: {
   now?: number;
 }): Promise<{ throttled: true } | { webhook: boolean; push: PushSendResult | null }>;
 export function resetOpsAlertThrottle(): void;
+export function deviceHash(endpoint: string): string;
 export const MAX_PUSH_FAILURES: number;
 export const NOTIFY_DEADLINE_MS: number;
 export function isAllowedPushEndpoint(value: unknown): value is string;

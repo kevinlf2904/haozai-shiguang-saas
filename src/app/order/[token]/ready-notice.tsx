@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  canUsePush, currentPushSubscription, ensurePushSubscription, isIos, isStandalone, savePushSubscription,
+  canUsePush, currentPushSubscription, ensurePushSubscription, isDeviceListed, isIos, isStandalone, savePushSubscription,
 } from "@/lib/browser-push";
 
 type NoticeState = "hidden" | "unsupported" | "ios-home-screen" | "ios-outdated" | "denied" | "off" | "on";
@@ -15,11 +15,6 @@ const hints: Record<Exclude<NoticeState, "hidden">, string> = {
   off: "開啟後不用一直看著本頁，餐點好了手機會跳通知。",
   on: "餐點好了會通知這台裝置，可以先關掉本頁。訂單若被店家取消則不會通知。",
 };
-
-async function sha256(text: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-}
 
 /** Lets the customer ask for one notification when this order is ready. */
 export default function ReadyNotice({ token }: { token: string }) {
@@ -38,8 +33,7 @@ export default function ReadyNotice({ token }: { token: string }) {
       if (!canUsePush()) return !isIos() ? "unsupported" : isStandalone() ? "ios-outdated" : "ios-home-screen";
       if (active) setPublicKey(result.publicKey);
       if (Notification.permission === "denied") return "denied";
-      const subscription = Notification.permission === "granted" ? await currentPushSubscription() : null;
-      return subscription && result.devices?.includes(await sha256(subscription.endpoint)) ? "on" : "off";
+      return await isDeviceListed(result.devices) ? "on" : "off";
     };
     // Progress is still shown on the page, so a failed check only leaves this part out.
     check().catch((): NoticeState => "hidden").then(next => { if (active) setState(next); });

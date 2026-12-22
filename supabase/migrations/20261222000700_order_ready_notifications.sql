@@ -21,6 +21,9 @@ alter table public.order_ready_subscriptions enable row level security;
 revoke all on public.order_ready_subscriptions from public, anon, authenticated;
 grant select, insert, update, delete on public.order_ready_subscriptions to service_role;
 
+-- The server works out the order's tracking link again from its checkout key.
+grant select on public.public_order_idempotency to service_role;
+
 comment on table public.order_ready_subscriptions is
   'Customer devices waiting for one order to be ready. Service-role only; deleted once used, or after 24 hours.';
 

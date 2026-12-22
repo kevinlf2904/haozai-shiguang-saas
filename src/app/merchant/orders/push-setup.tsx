@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { canUsePush, currentPushSubscription, ensurePushSubscription, isIos, isStandalone, savePushSubscription } from "@/lib/browser-push";
+import { canUsePush, currentPushSubscription, ensurePushSubscription, isDeviceListed, isIos, isStandalone, savePushSubscription } from "@/lib/browser-push";
 
 type PushState =
   | "loading"
@@ -33,19 +33,13 @@ export default function PushSetup() {
     }
     try {
       const response = await fetch("/api/merchant/push", { cache: "no-store" });
-      const result = await response.json() as { configured?: boolean; publicKey?: string | null; receivesOpsAlerts?: boolean };
-      if (!response.ok || !result.configured || !result.publicKey) { setState("not-configured"); return; }
+      const result = await response.json() as { configured?: boolean; publicKey?: string | null; receivesOpsAlerts?: boolean; devices?: string[]; error?: string };
+      if (!response.ok) { setState("error"); return; }
+      if (!result.configured || !result.publicKey) { setState("not-configured"); return; }
       setPublicKey(result.publicKey);
       setOpsAlerts(Boolean(result.receivesOpsAlerts));
       if (Notification.permission === "denied") { setState("denied"); return; }
-      const subscription = await currentPushSubscription();
-      if (subscription && Notification.permission === "granted") {
-        // Re-save quietly so the server keeps this device even if its record was removed.
-        await saveSubscription(subscription).catch(() => {});
-        setState("on");
-      } else {
-        setState("off");
-      }
+      setState(await isDeviceListed(result.devices) ? "on" : "off");
     } catch {
       setState("error");
     }
@@ -75,12 +69,13 @@ export default function PushSetup() {
     try {
       const subscription = await currentPushSubscription();
       if (subscription) {
-        await fetch("/api/merchant/push", {
+        // Not unsubscribed: the device may still be waiting for an order of its own.
+        const response = await fetch("/api/merchant/push", {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ endpoint: subscription.endpoint }),
         });
-        await subscription.unsubscribe();
+        if (!response.ok) throw new Error("push_disable_failed");
       }
       setState("off");
       setMessage("這台裝置已關閉推播。");

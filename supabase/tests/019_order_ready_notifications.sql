@@ -23,6 +23,10 @@ begin
       raise exception '% must not run the cleanup', r;
     end if;
   end loop;
+  if not has_table_privilege('service_role', 'public.public_order_idempotency', 'SELECT')
+     or has_table_privilege('authenticated', 'public.public_order_idempotency', 'SELECT') then
+    raise exception 'checkout_keys_are_for_the_server_only';
+  end if;
   if not has_function_privilege('service_role', 'public.cleanup_public_order_retention(uuid)', 'EXECUTE') then
     raise exception 'service_role_lost_the_cleanup';
   end if;

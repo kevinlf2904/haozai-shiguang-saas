@@ -1,6 +1,7 @@
 // Web Push in the browser, shared by the store's order screen and the customer's
 // tracking page. Both use one subscription per device; the server keeps separate
-// lists of who wants which notification, so turning one off must not unsubscribe.
+// lists of who wants which notification. So having a subscription says nothing about
+// which ones were asked for, and turning one off must not unsubscribe.
 
 export function canUsePush() {
   return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -26,6 +27,14 @@ function base64UrlToUint8Array(value: string) {
 export async function currentPushSubscription() {
   const registration = await navigator.serviceWorker.getRegistration("/");
   return await registration?.pushManager.getSubscription() ?? null;
+}
+
+/** Whether this device is in a list our API gave (SHA-256 of each push address). */
+export async function isDeviceListed(devices: string[] | undefined) {
+  const subscription = devices?.length && Notification.permission === "granted" ? await currentPushSubscription() : null;
+  if (!subscription) return false;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(subscription.endpoint));
+  return devices!.includes(Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""));
 }
 
 /** This device's subscription, made when there is none yet. Ask for permission first. */

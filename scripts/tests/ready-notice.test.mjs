@@ -61,6 +61,7 @@ test("the store is told whether the notification got through", async () => {
   assert.equal(await run({ devices: [] }, pushService()), "none");
   // Before its migration there is no table, so nobody can be waiting.
   assert.equal(await run({ deleteError: { code: "PGRST205", message: "no table" } }, pushService()), "none");
+  assert.equal(await run({ deleteError: { code: "57014", message: "timeout" } }, pushService()), "failed");
 });
 
 test("a link that does not match its hash is never sent; the menu opens instead", async () => {

@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
-import { getVapidConfig, isAllowedPushEndpoint } from "@/lib/push-notify.mjs";
+import { deviceHash, getVapidConfig, isAllowedPushEndpoint } from "@/lib/push-notify.mjs";
 import { WAITING_ORDER_STATUSES } from "@/lib/polling-policy.mjs";
 import { MAX_READY_DEVICES } from "@/lib/ready-notice.mjs";
 import { findTrackedOrder, trackingJson } from "@/lib/tracked-order";
@@ -25,7 +24,7 @@ export async function GET(_request: NextRequest, context: Context) {
   if (error) return trackingJson({ available: false });
   return trackingJson({
     available: true, publicKey: vapid.publicKey,
-    devices: (data || []).map(row => createHash("sha256").update(row.endpoint).digest("hex")),
+    devices: (data || []).map(row => deviceHash(row.endpoint)),
   });
 }
 

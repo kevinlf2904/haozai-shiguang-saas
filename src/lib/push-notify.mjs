@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import webpush from "web-push";
 import { formatPickupTime } from "./pickup-time.mjs";
 
@@ -38,6 +39,9 @@ export function isAllowedPushEndpoint(value) {
   if (url.protocol !== "https:" || url.port !== "" || url.username || url.password) return false;
   return PUSH_SERVICE_HOSTS.some(pattern => pattern.test(url.hostname));
 }
+
+/** Lets a device find itself in a list without the list giving away any push address. */
+export const deviceHash = endpoint => createHash("sha256").update(endpoint).digest("hex");
 
 /** Resolves to `fallback` if `promise` has not settled within `ms`. Never rejects. */
 export function settleWithin(promise, ms, fallback = { skipped: "deadline" }) {

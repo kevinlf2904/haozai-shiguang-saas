@@ -48,6 +48,7 @@ const readyNotices: Record<string, string> = {
   sent: "已經送通知到客人的手機。",
   none: "客人沒有開啟手機通知，會在訂單頁看到可以取餐。",
   failed: "手機通知沒有送成功，客人仍會在訂單頁看到可以取餐。",
+  unknown: "還不確定手機通知有沒有送到，客人仍會在訂單頁看到可以取餐。",
 };
 
 const SORT_STORAGE_KEY = "haoshiguang_merchant_orders_sort";

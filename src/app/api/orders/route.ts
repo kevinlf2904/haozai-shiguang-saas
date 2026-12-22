@@ -174,7 +174,10 @@ export async function POST(request: NextRequest) {
   if (items.some(item => item.note)) {
     const canStore = await canStoreItemNotes(supabase);
     // An earlier try may have created the order, so "unknown" must not read as a refusal.
-    if (canStore === null) return json("訂單暫時無法建立，請稍後再試。", 503);
+    if (canStore === null) {
+      await alertOrderFailure("資料庫沒有回應", body.storeSlug, supabase);
+      return json("訂單暫時無法建立，請稍後再試。", 503);
+    }
     if (!canStore) return json("目前還不能幫每道菜寫備註，請清空後寫在整張訂單的備註。", 409);
   }
 

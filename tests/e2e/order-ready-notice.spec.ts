@@ -30,10 +30,8 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   // A test browser has no push service, so the device's answers are stood in for.
   // The address below belongs to nobody: the send itself is expected to fail.
   await page.addInitScript(() => {
-    const subscription = {
-      endpoint: "https://fcm.googleapis.com/fcm/send/e2e-nobody",
-      toJSON() { return { endpoint: this.endpoint, keys: { p256dh: "e2e", auth: "e2e" } }; },
-    } as unknown as PushSubscription;
+    const endpoint = "https://fcm.googleapis.com/fcm/send/e2e-nobody";
+    const subscription = { endpoint, toJSON: () => ({ endpoint, keys: { p256dh: "e2e", auth: "e2e" } }) } as unknown as PushSubscription;
     PushManager.prototype.getSubscription = async () => localStorage.getItem("e2e_push") ? subscription : null;
     PushManager.prototype.subscribe = async () => { localStorage.setItem("e2e_push", "1"); return subscription; };
     Object.defineProperty(Notification, "permission", { configurable: true, get: () => localStorage.getItem("e2e_allowed") ? "granted" : "default" });
@@ -80,7 +78,8 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   await expect(notice).toContainText("已開啟取餐通知");
 
   // Only the holder of the link may ask, and only for a real push service.
-  const api = "/api/orders/" + page.url().split("/order/")[1] + "/ready-notice";
+  const trackingUrl = page.url();
+  const api = "/api/orders/" + trackingUrl.split("/order/")[1] + "/ready-notice";
   expect((await page.request.get("/api/orders/" + "0".repeat(64) + "/ready-notice")).status()).toBe(404);
   expect((await page.request.post(api, { data: { endpoint: "https://example.test/x", keys: { p256dh: "a", auth: "b" } } })).status()).toBe(400);
 
@@ -88,7 +87,7 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   const phone = await browser.newContext({ userAgent: iphone });
   const onPhone = await phone.newPage();
   await onPhone.addInitScript(() => { delete (window as { PushManager?: unknown }).PushManager; });
-  await onPhone.goto(page.url());
+  await onPhone.goto(trackingUrl);
   await expect(onPhone.getByRole("region", { name: "餐點好了通知我" })).toContainText("加入主畫面");
   await expect(onPhone.locator('link[rel="manifest"]')).toHaveAttribute("href", "/order.webmanifest");
   await phoneScreenshot(onPhone, "customer-ready-notice-iphone");
@@ -112,6 +111,15 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   await expect(card.locator(".order-status")).toHaveText("可取餐");
   expect(await devices()).toHaveLength(0);
   await shop.close();
+
+  // Asking as a customer never signs the device up for a store's new orders.
+  await page.goto("/merchant/login");
+  await page.getByLabel("電子郵件").fill(email);
+  await page.getByLabel("密碼").fill(password);
+  await page.getByRole("button", { name: "登入管理後台" }).click();
+  await expect(page.getByRole("button", { name: "開啟手機推播" })).toBeVisible();
+  expect((await admin.from("push_subscriptions").select("id")).data).toHaveLength(0);
+  await page.goto(trackingUrl);
 
   // Too late to ask now; the page itself shows the food is ready.
   const late = await page.request.post(api, { data: { endpoint: "https://fcm.googleapis.com/fcm/send/late", keys: { p256dh: "a", auth: "b" } } });

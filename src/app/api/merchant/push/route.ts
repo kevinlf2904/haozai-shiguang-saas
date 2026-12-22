@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { getVapidConfig, isAllowedPushEndpoint, parseOpsAlertEmails } from "@/lib/push-notify.mjs";
+import { deviceHash, getVapidConfig, isAllowedPushEndpoint, parseOpsAlertEmails } from "@/lib/push-notify.mjs";
 
 const MAX_DEVICES_PER_USER = 10;
 
@@ -33,9 +33,16 @@ export async function GET() {
   if (response || !user) return response;
   const vapid = getVapidConfig();
   const email = (user.email || "").toLowerCase();
+  // The page shows whether this very device is on the list: the browser may have a
+  // subscription only because someone asked for a customer's ready notification.
+  const { data: devices, error } = vapid
+    ? await createSupabaseAdminClient().from("push_subscriptions").select("endpoint").eq("user_id", user.id)
+    : { data: [], error: null };
+  if (error) return fail("暫時無法檢查推播狀態。", 503);
   return NextResponse.json({
     configured: Boolean(vapid),
     publicKey: vapid?.publicKey || null,
+    devices: (devices || []).map(row => deviceHash(row.endpoint)),
     receivesOpsAlerts: Boolean(email) && parseOpsAlertEmails().includes(email),
   }, { headers: { "Cache-Control": "no-store" } });
 }
