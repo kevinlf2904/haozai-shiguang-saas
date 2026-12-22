@@ -84,6 +84,12 @@ test("負責人看到當日單數、營業額與熱賣菜色，且只算自己�
   await page.getByRole("button", { name: "回到今天" }).click();
   await expect(page.locator(".stats-day")).toContainText("今天");
 
+  // The sales summary and the QR Code page link to each other.
+  await page.getByRole("link", { name: "點餐 QR Code" }).click();
+  await expect(page).toHaveURL(/\/merchant\/qr$/);
+  await page.getByRole("link", { name: "營業統計" }).click();
+  await expect(page).toHaveURL(/\/merchant\/stats$/);
+
   // Shared cookies: page.request is signed in as the owner now.
   const statusOf = async (query: string) => (await page.request.get("/api/merchant/stats?" + query)).status();
   expect(await statusOf(`tenantId=${otherTenantId}&date=${DAY}`)).toBe(403);

@@ -146,7 +146,7 @@ export default function MerchantStatsPage() {
 
   return <main className="merchant-stats-shell">
     <header className="merchant-stats-header"><Link href="/" className="merchant-stats-brand">好在有食光 <span>店家管理</span></Link>
-      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/modifiers">規格與加購</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
+      <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/modifiers">規格與加購</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/qr">點餐 QR Code</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
     <section className="merchant-stats-intro"><span>DAILY SALES</span><h1>營業統計</h1><p>每天幾單、賣多少錢、哪道菜賣最好。</p>
       {memberships.length > 1 && <label>管理店家<select value={tenantId} onChange={event => setTenantId(event.target.value)}>{memberships.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}</select></label>}
       {membership?.tenants && <small>目前店家：{membership.tenants.name}</small>}

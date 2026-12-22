@@ -90,8 +90,9 @@ begin
     null;
   end;
 
-  -- Twenty successful orders from one source IP are allowed; the 21st is blocked.
-  for i in 1..20 loop
+  -- Thirty orders the store has not accepted yet are allowed from one network;
+  -- the 31st is blocked. See 015_dine_in_order_limits.sql for accepted orders.
+  for i in 1..30 loop
     perform public.create_public_order(
       'laozhang', 'IP限流測試', ('09' || lpad(i::text,8,'0')), 'takeaway', null, '',
       '[{"product_name":"白飯","category_name":"飯類","quantity":1}]'::jsonb,
@@ -102,7 +103,7 @@ begin
     perform public.create_public_order(
       'laozhang', 'IP限流測試', '0999999999', 'takeaway', null, '',
       '[{"product_name":"白飯","category_name":"飯類","quantity":1}]'::jsonb,
-      '66666666-6666-4666-8666-666666666666'::uuid, repeat('e',64), repeat('e',62) || '20', repeat('e',64)
+      '66666666-6666-4666-8666-666666666666'::uuid, repeat('e',64), repeat('e',62) || '99', repeat('e',64)
     );
   exception when sqlstate 'P0001' then
     v_ip_rejected := true;

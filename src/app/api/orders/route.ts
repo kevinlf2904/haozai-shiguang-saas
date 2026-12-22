@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getTrustedClientIp } from "../../../lib/trusted-client-ip.mjs";
+import { clientNetwork, getTrustedClientIp } from "../../../lib/trusted-client-ip.mjs";
 import { normalizePhoneNumber } from "../../../lib/phone-normalization.mjs";
 import { deriveTrackingToken, hashTrackingToken, loadTrackingKeyRing } from "../../../lib/order-tracking-crypto.mjs";
 import { NOTIFY_DEADLINE_MS, notifyNewOrder, sendOpsAlert, settleWithin } from "../../../lib/push-notify.mjs";
@@ -157,7 +157,7 @@ export async function POST(request: NextRequest) {
   }
 
   const [ipHash, phoneHash] = await Promise.all([
-    keyedHash("ip:" + clientIp, serviceRoleKey),
+    keyedHash("ip:" + clientNetwork(clientIp), serviceRoleKey),
     keyedHash("phone:" + normalizedPhone, serviceRoleKey),
   ]);
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
@@ -192,7 +192,7 @@ export async function POST(request: NextRequest) {
     if (error.message.includes("item_unavailable_or_invalid")) return json("部分餐點已停售或資料有變動，請重新整理菜單。", 409);
     if (error.message.includes("modifier_selection_invalid")) return json("商品規格已變更或選擇不完整，請重新選擇規格。", 409);
     if (error.message.includes("order_rate_limited")) return json("送單次數過於頻繁，請 10 分鐘後再試。", 429);
-    if (error.message.includes("order_ip_rate_limited")) return json("目前連線送單過於頻繁，請 10 分鐘後再試。", 429);
+    if (error.message.includes("order_ip_rate_limited")) return json("這個網路目前送出的訂單較多，請關掉 Wi-Fi 改用手機行動網路再送一次，或直接向店員點餐。", 429);
     if (error.message.includes("order_total_exceeds_limit")) return json("訂單金額超過系統允許上限，請聯絡店家。", 400);
     if (error.message.includes("idempotency_key_payload_mismatch")) return json("這筆送單識別碼已用於不同訂單內容，請重新整理購物車後再送出。", 409);
     if (error.code === "22023") return json("訂單資料不完整或格式有誤，請重新確認。", 400);
