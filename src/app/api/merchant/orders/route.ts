@@ -12,6 +12,7 @@ import {
   TERMINAL_ORDER_STATUSES,
 } from "@/lib/polling-policy.mjs";
 import { selectWithPickupColumns } from "@/lib/pickup-time.mjs";
+import { selectWithOptionalColumn } from "@/lib/optional-columns.mjs";
 
 export const runtime = "nodejs";
 
@@ -30,7 +31,8 @@ const ORDER_SELECT =
 type OrderRow = { id: string; status: string; created_at: string };
 type OrdersResult = { data: OrderRow[] | null; error: { code?: string; message: string } | null };
 const readOrders = (query: (columns: string) => PromiseLike<OrdersResult>) =>
-  selectWithPickupColumns(query, "requested_pickup_at,due_at", ORDER_SELECT);
+  selectWithOptionalColumn(
+    columns => selectWithPickupColumns(query, "requested_pickup_at,due_at", columns), "source", ORDER_SELECT);
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status });
 
 async function authenticatedClient() {

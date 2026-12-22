@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { liveMemberships } from "@/lib/merchant-tenants";
 import { isValidStatsDate, summarizeDailyOrders, taipeiDayRange, type StatsOrder } from "@/lib/daily-stats.mjs";
+import { selectWithOptionalColumn } from "@/lib/optional-columns.mjs";
 import { taipeiDateString } from "@/lib/store-hours.mjs";
 
 export const runtime = "nodejs";
@@ -28,14 +29,14 @@ async function readDay(
   const orders = new Map<string, StatsOrder>();
   let read = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const { data, count, error } = await supabase.from("orders")
-      .select(STATS_SELECT, { count: "exact" })
+    const { data, count, error } = await selectWithOptionalColumn(columns => supabase.from("orders")
+      .select(columns, { count: "exact" })
       .eq("tenant_id", tenantId)
       .gte("created_at", range.startIso)
       .lt("created_at", range.endIso)
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
-      .range(read, read + PAGE_SIZE - 1);
+      .range(read, read + PAGE_SIZE - 1), "source", STATS_SELECT);
     if (error || count === null) return "error";
     const rows = (data || []) as unknown as (StatsOrder & { id: string })[];
     for (const row of rows) orders.set(row.id, row);

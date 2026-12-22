@@ -10,6 +10,7 @@ import {
   type MerchantOrdersScope,
 } from "@/lib/polling-policy.mjs";
 import { formatPickupTime, sortOrdersByDueTime } from "@/lib/pickup-time.mjs";
+import { STORE_ORDER_SOURCES } from "@/lib/merchant-order.mjs";
 import PushSetup from "./push-setup";
 import OrderIntakeControl from "./order-intake-control";
 import "./orders.css";
@@ -22,6 +23,7 @@ type MerchantOrder = {
   fulfillment: "takeaway" | "dine_in"; table_label: string | null; note: string;
   status: OrderStatus; payment_status: string; total: number; created_at: string;
   requested_pickup_at?: string | null; due_at?: string | null;
+  source?: "online" | "phone" | "walk_in";
   order_items: OrderItem[];
 };
 
@@ -276,7 +278,7 @@ export default function MerchantOrdersPage() {
     <StoreReviewNotice />
     <section className="merchant-orders-intro">
       <div><span className="merchant-orders-kicker">ORDER MANAGEMENT</span><h1>訂單管理</h1><p>即時查看顧客訂單，並更新備餐進度。</p></div>
-      <div className="pending-counter"><strong>{pendingCount}</strong><span>筆待接單</span></div>
+      <div className="merchant-orders-intro-actions"><Link className="add-order-link" href="/merchant/orders/new">＋ 店內加單</Link><div className="pending-counter"><strong>{pendingCount}</strong><span>筆待接單</span></div></div>
     </section>
     <OrderIntakeControl />
     <section className="order-alert-toolbar" aria-label="新訂單提醒設定">
@@ -315,10 +317,10 @@ export default function MerchantOrdersPage() {
           const action = nextAction[order.status];
           return <article className={"merchant-order-card" + (newOrderIds.includes(order.id) ? " is-new-order" : "")} key={order.id}>
             <div className="merchant-order-top">
-              <div><span className="merchant-order-number">訂單 #{order.order_number}</span><span className={"order-status status-" + order.status}>{labels[order.status]}</span></div>
+              <div><span className="merchant-order-number">訂單 #{order.order_number}</span><span className={"order-status status-" + order.status}>{labels[order.status]}</span>{order.source && order.source !== "online" && <span className="order-source">{STORE_ORDER_SOURCES[order.source]}</span>}</div>
               <time dateTime={order.created_at}>{new Date(order.created_at).toLocaleString("zh-TW", { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hour12:false })}</time>
             </div>
-            <div className="merchant-order-customer"><strong>{order.customer_name}</strong><a href={"tel:" + order.customer_phone}>{order.customer_phone}</a><span>{order.fulfillment === "dine_in" ? "內用 · " + (order.table_label || "未填桌號") : "外帶"}</span></div>
+            <div className="merchant-order-customer"><strong>{order.customer_name}</strong>{order.customer_phone && <a href={"tel:" + order.customer_phone}>{order.customer_phone}</a>}<span>{order.fulfillment === "dine_in" ? "內用 · " + (order.table_label || "未填桌號") : "外帶"}</span></div>
             {dueLabel(order) && <p className={"merchant-order-due" + (order.requested_pickup_at ? " is-scheduled" : "")}>{order.fulfillment === "dine_in" ? "出餐時間" : "取餐時間"} <strong>{dueLabel(order)}</strong></p>}
             <ul className="merchant-order-items">{order.order_items.map(item => <li key={item.id}><span>{item.product_name} × {item.quantity}{item.order_item_options?.length ? <small className="order-item-options">{item.order_item_options.map(option => option.group_name + "：" + option.option_name).join(" · ")}</small> : null}</span><strong>{money(item.line_total)}</strong></li>)}</ul>
             {order.note && <p className="merchant-order-note">備註：{order.note}</p>}

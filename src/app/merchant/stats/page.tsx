@@ -167,6 +167,7 @@ export default function MerchantStatsPage() {
         <div className="stats-card"><span>已收款</span><strong data-testid="stats-paid">{money(summary.paidAmount)}</strong></div>
         <div className="stats-card"><span>未收款{summary.unpaidCount > 0 ? `（${summary.unpaidCount} 筆）` : ""}</span><strong data-testid="stats-unpaid">{money(summary.unpaidAmount)}</strong></div>
       </section>
+      {summary.storeOrderCount > 0 && <p className="stats-sources" data-testid="stats-sources">營業額裡，店內加單 {summary.storeOrderCount} 筆（{money(summary.storeOrderAmount)}），客人線上點餐 {summary.orderCount - summary.storeOrderCount} 筆（{money(summary.revenue - summary.storeOrderAmount)}）。</p>}
       {(summary.pendingCount > 0 || summary.cancelledCount > 0) && <ul className="stats-excluded">
         {summary.pendingCount > 0 && <li>還有 {summary.pendingCount} 筆待接單（{money(summary.pendingAmount)}），接單後才會算進來{summary.pendingPaidCount > 0 ? `；其中 ${summary.pendingPaidCount} 筆已標記付款（${money(summary.pendingPaidAmount)}），也還沒算進已收款` : ""}。</li>}
         {summary.cancelledCount > 0 && <li>已取消 {summary.cancelledCount} 筆，不列入計算。</li>}
@@ -177,7 +178,7 @@ export default function MerchantStatsPage() {
         {summary.dishes.length === 0 ? <p className="stats-dishes-empty">這天還沒有賣出的餐點。</p> :
           <ol>{summary.dishes.map((dish, index) => <li key={dish.key}><span className="stats-rank">{index + 1}</span><span className="stats-dish-name">{dish.name}</span><span className="stats-dish-quantity">{dish.quantity} 份</span><strong>{money(dish.amount)}</strong></li>)}</ol>}
       </section>
-      <p className="stats-footnote">以顧客下單的日期計算（台灣時間 0 點到 24 點）。營業額包含已接單、製作中、可取餐與已完成的訂單，不論是否已付款；菜色金額含加購。已收款依訂單管理的「標記已付款」計算，僅供店內對帳。</p>
+      <p className="stats-footnote">以下單的日期計算（台灣時間 0 點到 24 點）。營業額包含線上點餐與店內加單中，已接單、製作中、可取餐與已完成的訂單，不論是否已付款；菜色金額含加購。已收款依訂單管理的「標記已付款」計算，僅供店內對帳。</p>
     </> : loading ? <div className="stats-empty">正在載入…</div>
       : error ? (!tenantId && <button type="button" className="stats-retry" onClick={() => void loadStores()}>重試</button>)
         : !tenantId ? <div className="stats-empty">目前帳號尚未加入任何店家。</div>

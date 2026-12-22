@@ -93,3 +93,12 @@ test("no orders gives zeros, not blanks", () => {
   assert.equal(summary.revenue, 0);
   assert.deepEqual(summary.dishes, []);
 });
+
+test("orders keyed in by the store are part of the totals and also counted apart", () => {
+  const order = (source, status, total) => ({ source, status, payment_status: "paid", total, order_items: [] });
+  const summary = summarizeDailyOrders([
+    order("online", "completed", 100), order("phone", "accepted", 200), order("walk_in", "completed", 50),
+    order("walk_in", "cancelled", 999), { ...order("", "completed", 10), source: undefined },
+  ]);
+  assert.deepEqual([summary.orderCount, summary.revenue, summary.storeOrderCount, summary.storeOrderAmount], [4, 360, 2, 250]);
+});

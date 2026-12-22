@@ -42,6 +42,7 @@ export function summarizeDailyOrders(orders = []) {
     orderCount: 0, revenue: 0, paidAmount: 0, unpaidAmount: 0, unpaidCount: 0,
     pendingCount: 0, pendingAmount: 0, pendingPaidCount: 0, pendingPaidAmount: 0,
     cancelledCount: 0, cancelledPaidCount: 0, cancelledPaidAmount: 0,
+    storeOrderCount: 0, storeOrderAmount: 0,
   };
   const dishes = new Map();
 
@@ -68,6 +69,11 @@ export function summarizeDailyOrders(orders = []) {
 
     summary.orderCount += 1;
     summary.revenue += total;
+    // Keyed in by the store (phone or counter); already part of the totals above.
+    if (order.source && order.source !== "online") {
+      summary.storeOrderCount += 1;
+      summary.storeOrderAmount += total;
+    }
     if (order.payment_status === "paid") {
       summary.paidAmount += total;
     } else {
