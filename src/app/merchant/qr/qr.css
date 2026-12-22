@@ -1,0 +1,50 @@
+.merchant-qr-shell{max-width:900px;margin:0 auto;padding:25px 22px 55px;color:#29372f}
+.merchant-qr-header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;border-bottom:1px solid #e7e5dc;padding-bottom:17px}
+.merchant-qr-brand{font:800 22px Georgia,serif;color:#194b3d;text-decoration:none;white-space:nowrap}
+.merchant-qr-brand span{font:12px sans-serif;color:#879184;margin-left:9px}
+.merchant-qr-header nav{display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+.merchant-qr-header nav a{font-size:12px;color:#526054;text-decoration:none}
+.merchant-qr-header button{padding:8px 12px;background:#fff;border:1px solid #dfe3da;border-radius:5px;color:#526054;cursor:pointer}
+.merchant-qr-intro{padding:30px 0 18px}
+.merchant-qr-intro>span{font-size:10px;letter-spacing:2px;color:#a1834e;font-weight:800}
+.merchant-qr-intro h1{font-size:30px;margin:7px 0}
+.merchant-qr-intro p{font-size:13px;color:#657166}
+.merchant-qr-intro small{display:block;margin-top:8px;color:#657166}
+.merchant-qr-intro label{display:grid;gap:6px;max-width:280px;margin-top:14px;font-size:11px}
+.merchant-qr-intro select{padding:9px;border:1px solid #dfe3da;border-radius:5px;background:#fff}
+.qr-card-options{display:grid;gap:16px;padding:22px;background:#fff;border:1px solid #e6e8df;border-radius:8px}
+.qr-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.qr-modes button{display:grid;gap:5px;padding:15px;text-align:left;background:#fff;border:1px solid #dfe3da;border-radius:7px;color:#29372f;font:inherit;cursor:pointer}
+.qr-modes button[aria-pressed=true]{border-color:#194b3d;background:#edf4ed;box-shadow:inset 0 0 0 1px #194b3d}
+.qr-modes strong{font-size:15px}
+.qr-modes span{font-size:12px;color:#657166;line-height:1.5}
+.qr-tables{display:grid;gap:7px;font-size:13px;font-weight:700}
+.qr-tables input{width:100%;padding:12px;border:1px solid #dfe3da;border-radius:6px;font:inherit;font-size:16px;font-weight:400;color:#29372f;background:#fff}
+.qr-tables small{font-size:12px;font-weight:400;color:#657166}
+.qr-print{width:100%;padding:14px;border:0;border-radius:6px;background:#194b3d;color:#fff;font:inherit;font-size:15px;font-weight:800;cursor:pointer}
+.qr-print:disabled{opacity:.5;cursor:not-allowed}
+.qr-help,.qr-address{margin:0;font-size:12px;line-height:1.7;color:#657166}
+.qr-address a{color:#194b3d;font-weight:700;overflow-wrap:anywhere}
+.qr-error{margin:0 0 14px;padding:11px 13px;border-radius:6px;font-size:13px;line-height:1.6;background:#fff1ee;color:#a23c32}
+.qr-card-options .qr-error{margin:0}
+.qr-empty{padding:40px;text-align:center;background:#fff;border:1px dashed #dfe3da;border-radius:8px;color:#657166;font-size:13px}
+.qr-sheet{display:grid;gap:18px;margin-top:22px}
+.qr-sheet.is-counter{max-width:420px;margin-inline:auto}
+.qr-sheet.is-tables{grid-template-columns:repeat(2,minmax(0,1fr))}
+.qr-sheet figure{margin:0}
+.qr-sheet img{display:block;width:100%;height:auto;border-radius:10px}
+.qr-sheet figcaption button{width:100%;margin-top:8px;padding:10px;background:#fff;border:1px solid #dfe3da;border-radius:6px;color:#194b3d;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+@media(max-width:600px){.merchant-qr-shell{padding:15px 12px 38px}.merchant-qr-intro h1{font-size:26px}.qr-card-options{padding:14px}.qr-modes{grid-template-columns:1fr}.qr-sheet{gap:12px}}
+
+/* A4: one poster, or four A6-sized table cards to cut apart. */
+@page{size:A4 portrait;margin:10mm}
+@media print{
+  html,body{background:#fff!important;margin:0!important;padding:0!important}
+  .merchant-qr-shell{max-width:none;margin:0;padding:0}
+  .qr-controls,.qr-sheet figcaption{display:none!important}
+  .qr-sheet,.qr-sheet.is-counter{max-width:none;margin:0;gap:0;break-inside:avoid}
+  .qr-sheet+.qr-sheet{break-before:page}
+  .qr-sheet.is-counter{display:block;width:190mm}
+  .qr-sheet.is-tables{grid-template-columns:95mm 95mm;width:190mm}
+  .qr-sheet img{border-radius:0;break-inside:avoid}
+}
