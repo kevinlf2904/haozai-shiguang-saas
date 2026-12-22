@@ -3,6 +3,13 @@
 // lists of who wants which notification. So having a subscription says nothing about
 // which ones were asked for, and turning one off must not unsubscribe.
 
+import { readStored, writeStored } from "./browser-storage";
+
+// This device was signed up for a store's new orders.
+const STORE_PUSH_KEY = "haoshiguang_store_push";
+export const wantsStorePush = () => readStored(STORE_PUSH_KEY) === "1";
+export const rememberStorePush = (wanted: boolean) => writeStored(STORE_PUSH_KEY, wanted ? "1" : null);
+
 export function canUsePush() {
   return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
@@ -37,14 +44,23 @@ export async function isDeviceListed(devices: string[] | undefined) {
   return devices!.includes(Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""));
 }
 
-/** This device's subscription, made when there is none yet. Ask for permission first. */
+/** False when it was made for other server keys: the push service would refuse every notification. */
+function isForKey(subscription: PushSubscription, key: Uint8Array) {
+  const made = subscription.options?.applicationServerKey;
+  if (!made) return true;
+  const bytes = new Uint8Array(made);
+  return bytes.length === key.length && bytes.every((byte, index) => byte === key[index]);
+}
+
+/** This device's subscription, made when there is no usable one yet. Ask for permission first. */
 export async function ensurePushSubscription(publicKey: string) {
   const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   await navigator.serviceWorker.ready;
-  return await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: base64UrlToUint8Array(publicKey),
-  });
+  const key = base64UrlToUint8Array(publicKey);
+  const existing = await registration.pushManager.getSubscription();
+  if (existing && isForKey(existing, key)) return existing;
+  await existing?.unsubscribe();
+  return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
 }
 
 /** Sends the device to one of our APIs; throws the API's own message when refused. */

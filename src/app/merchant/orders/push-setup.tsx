@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { canUsePush, currentPushSubscription, ensurePushSubscription, isDeviceListed, isIos, isStandalone, savePushSubscription } from "@/lib/browser-push";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  canUsePush, currentPushSubscription, ensurePushSubscription, isDeviceListed, isIos, isStandalone, rememberStorePush, savePushSubscription, wantsStorePush,
+} from "@/lib/browser-push";
 
 type PushState =
   | "loading"
@@ -25,6 +27,7 @@ export default function PushSetup() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [opsAlerts, setOpsAlerts] = useState(false);
+  const undeliverable = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!canUsePush()) {
@@ -39,7 +42,16 @@ export default function PushSetup() {
       setPublicKey(result.publicKey);
       setOpsAlerts(Boolean(result.receivesOpsAlerts));
       if (Notification.permission === "denied") { setState("denied"); return; }
-      setState(await isDeviceListed(result.devices) ? "on" : "off");
+      const subscription = Notification.permission === "granted" ? await currentPushSubscription() : null;
+      if (subscription && (wantsStorePush() || await isDeviceListed(result.devices))) {
+        // Re-save quietly, so it keeps working after the server dropped the record,
+        // the browser changed the address or somebody else signed in here.
+        await saveSubscription(subscription).catch(() => {});
+        rememberStorePush(true);
+        setState("on");
+      } else {
+        setState("off");
+      }
     } catch {
       setState("error");
     }
@@ -54,6 +66,7 @@ export default function PushSetup() {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") { setState(permission === "denied" ? "denied" : "off"); return; }
       await saveSubscription(await ensurePushSubscription(publicKey));
+      rememberStorePush(true);
       setState("on");
       setMessage("已開啟。可以按「傳送測試通知」確認這台裝置收得到。");
     } catch (error) {
@@ -76,7 +89,11 @@ export default function PushSetup() {
           body: JSON.stringify({ endpoint: subscription.endpoint }),
         });
         if (!response.ok) throw new Error("push_disable_failed");
+        // Nothing gets through any more: turning it on again must start afresh.
+        if (undeliverable.current) await subscription.unsubscribe();
       }
+      undeliverable.current = false;
+      rememberStorePush(false);
       setState("off");
       setMessage("這台裝置已關閉推播。");
     } catch {
@@ -93,6 +110,7 @@ export default function PushSetup() {
       const response = await fetch("/api/merchant/push/test", { method: "POST" });
       const result = await response.json() as { sent?: number; error?: string };
       if (!response.ok) throw new Error(result.error || "測試通知送出失敗。");
+      undeliverable.current = !result.sent;
       setMessage(result.sent ? "測試通知已送出，請看看裝置有沒有跳出通知。" : "沒有裝置收到測試通知，請關閉後重新開啟推播。");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "測試通知送出失敗。");

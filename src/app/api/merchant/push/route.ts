@@ -92,8 +92,9 @@ export async function DELETE(request: NextRequest) {
   try { body = await request.json() as { endpoint?: unknown }; } catch { return fail("請確認推播資料格式。", 400); }
   if (!validEndpoint(body?.endpoint)) return fail("推播資料不完整。", 400);
   const admin = createSupabaseAdminClient();
-  const { error } = await admin.from("push_subscriptions").delete()
-    .eq("endpoint", body.endpoint).eq("user_id", user.id);
+  // Whoever is signed in on this device turns it off, also when it was turned on by
+  // someone who signed in here before. Only the device itself knows its address.
+  const { error } = await admin.from("push_subscriptions").delete().eq("endpoint", body.endpoint);
   if (error) return fail("無法關閉推播，請稍後再試。", 503);
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
 }

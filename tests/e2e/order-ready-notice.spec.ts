@@ -10,9 +10,13 @@ const email = "e2e-owner@haoshiguang.test";
 const password = "LocalOnly-E2E-Password-2026!";
 const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
+let otherUserId = "";
 let restore: { tenantId: string; settings: Record<string, unknown> } | null = null;
 
 test.afterEach(async () => {
+  if (otherUserId) await admin.auth.admin.deleteUser(otherUserId);
+  otherUserId = "";
+  await admin.from("push_subscriptions").delete().like("endpoint", "%/e2e-nobody");
   if (!restore) return;
   const { tenantId, settings } = restore;
   restore = null;
@@ -118,7 +122,20 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   await page.getByLabel("密碼").fill(password);
   await page.getByRole("button", { name: "登入管理後台" }).click();
   await expect(page.getByRole("button", { name: "開啟手機推播" })).toBeVisible();
-  expect((await admin.from("push_subscriptions").select("id")).data).toHaveLength(0);
+  const storeDevices = async () => (await admin.from("push_subscriptions").select("user_id").like("endpoint", "%/e2e-nobody")).data;
+  expect(await storeDevices()).toHaveLength(0);
+  // Turning both on, then only the store's off again, by signing out: even when the
+  // device was signed up by someone else who used it before.
+  await page.getByRole("button", { name: "開啟手機推播" }).click();
+  await expect(page.getByRole("button", { name: "關閉這台裝置的推播" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "關閉這台裝置的推播" })).toBeVisible();
+  const { data: other } = await admin.auth.admin.createUser({ email: "e2e-push-other@haoshiguang.test", email_confirm: true });
+  otherUserId = other.user!.id;
+  expect((await admin.from("push_subscriptions").update({ user_id: otherUserId }).like("endpoint", "%/e2e-nobody")).error).toBeNull();
+  await page.getByRole("button", { name: "登出" }).click();
+  await expect(page).toHaveURL(/\/merchant\/login$/);
+  expect(await storeDevices()).toHaveLength(0);
   await page.goto(trackingUrl);
 
   // Too late to ask now; the page itself shows the food is ready.

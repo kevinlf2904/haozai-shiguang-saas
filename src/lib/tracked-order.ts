@@ -1,4 +1,5 @@
-import "server-only";
+// Server only (node:crypto keeps it out of the browser). Not marked with the
+// server-only package because an E2E test calls the tracking route directly.
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { hashTrackingToken, loadTrackingKeyRing } from "./order-tracking-crypto.mjs";
