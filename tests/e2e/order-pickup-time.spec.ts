@@ -103,10 +103,10 @@ test("外帶顧客選取餐時間 → 資料庫再檢查 → 查詢頁與接單�
 
   // Newest first by default; the kitchen order is remembered after a reload.
   await expect(cards.first()).toContainText(customers.asap);
-  const { error: olderError } = await admin.from("orders")
-    .update({ due_at: new Date(Date.now() + 23 * 3_600_000).toISOString() })
+  const { error: laterError } = await admin.from("orders")
+    .update({ due_at: new Date(Date.parse(scheduledRow!.due_at) + 3_600_000).toISOString() })
     .eq("tenant_id", tenant!.id).eq("customer_name", customers.asap);
-  expect(olderError).toBeNull();
+  expect(laterError).toBeNull();
   await page.getByRole("button", { name: "依出餐順序排列" }).click();
   await page.reload();
   await expect(page.getByRole("button", { name: /目前依出餐順序/ })).toBeVisible();

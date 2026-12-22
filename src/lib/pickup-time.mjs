@@ -65,32 +65,40 @@ export function isPickupTimeAllowed(settings, value, now = new Date()) {
     && isReachable(value, settings, now, PICKUP_GRACE_MINUTES);
 }
 
-const cookingRank = { pending: 0, accepted: 0, preparing: 0, ready: 1 };
+const kitchenRank = { pending: 0, accepted: 1, preparing: 1, ready: 2 };
+const FINISHED = 3;
 
 /**
- * Kitchen order: dishes still to be cooked first, earliest due first; then food
- * waiting to be collected; then finished orders, newest first. Orders created
+ * Kitchen order: orders still waiting to be accepted first, so a new one is never
+ * buried under a busy lunch; then orders to cook; then food waiting to be
+ * collected, each earliest due first; then finished orders, newest first. Orders created
  * before due_at existed fall back to the time they were placed.
  */
 export function sortOrdersByDueTime(orders) {
-  const rank = order => cookingRank[order.status] ?? 2;
+  const rank = order => kitchenRank[order.status] ?? FINISHED;
   const due = order => Date.parse(order.due_at || order.created_at) || 0;
   return [...orders].sort((a, b) => {
     if (rank(a) !== rank(b)) return rank(a) - rank(b);
-    if (rank(a) === 2) return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
+    if (rank(a) === FINISHED) return (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
     return due(a) - due(b) || a.order_number - b.order_number;
   });
 }
 
-/**
- * True when the pickup-time columns cannot be read: the migration has not been
- * applied yet (Netlify can deploy main before it is). Callers then fall back to
- * the old column list, so menus, orders and tracking keep working.
- */
+/** True when a query failed because the pickup-time columns do not exist. */
 export function isPickupColumnUnavailable(error) {
   if (!error) return false;
-  const unavailable = error.code === "42703" || error.code === "PGRST204" ||
+  return error.code === "42703" || error.code === "PGRST204" ||
     /requested_pickup_at|due_at|pickup_interval_minutes/i.test(error.message || "");
-  if (unavailable) console.warn("pickup_time_column_unavailable", JSON.stringify({ code: error.code || null }));
-  return unavailable;
+}
+
+/**
+ * Runs `query` with the pickup-time columns added to `baseColumns`, and again
+ * without them when the migration has not been applied yet (Netlify can deploy
+ * main before it is), so menus, orders and tracking links keep working.
+ */
+export async function selectWithPickupColumns(query, pickupColumns, baseColumns) {
+  const result = await query(pickupColumns + "," + baseColumns);
+  if (!isPickupColumnUnavailable(result.error)) return result;
+  console.warn("pickup_time_column_unavailable", JSON.stringify({ code: result.error.code || null }));
+  return query(baseColumns);
 }

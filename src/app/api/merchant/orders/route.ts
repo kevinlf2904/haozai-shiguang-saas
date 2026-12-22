@@ -11,7 +11,7 @@ import {
   sliceActiveOrderWindow,
   TERMINAL_ORDER_STATUSES,
 } from "@/lib/polling-policy.mjs";
-import { isPickupColumnUnavailable } from "@/lib/pickup-time.mjs";
+import { selectWithPickupColumns } from "@/lib/pickup-time.mjs";
 
 export const runtime = "nodejs";
 
@@ -25,17 +25,12 @@ const transitions: Record<OrderStatus, OrderStatus[]> = {
   completed: [],
   cancelled: [],
 };
-const BASE_ORDER_SELECT =
+const ORDER_SELECT =
   "id,order_number,customer_name,customer_phone,fulfillment,table_label,note,status,payment_status,total,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))";
-const ORDER_SELECT = "requested_pickup_at,due_at," + BASE_ORDER_SELECT;
 type OrderRow = { id: string; status: string; created_at: string };
 type OrdersResult = { data: OrderRow[] | null; error: { code?: string; message: string } | null };
-
-// Code can deploy before the pickup-time migration; orders must stay readable then.
-async function readOrders(query: (columns: string) => PromiseLike<OrdersResult>): Promise<OrdersResult> {
-  const result = await query(ORDER_SELECT);
-  return result.error && isPickupColumnUnavailable(result.error) ? query(BASE_ORDER_SELECT) : result;
-}
+const readOrders = (query: (columns: string) => PromiseLike<OrdersResult>) =>
+  selectWithPickupColumns(query, "requested_pickup_at,due_at", ORDER_SELECT);
 const error = (message: string, status: number) => NextResponse.json({ error: message }, { status });
 
 async function authenticatedClient() {

@@ -7,4 +7,8 @@ export function formatPickupTime(value: string | null | undefined): string;
 export function pickupTimeOptions(settings: PickupSettings | null | undefined, now?: Date): PickupOption[];
 export function isPickupTimeAllowed(settings: PickupSettings | null | undefined, value: string, now?: Date): boolean;
 export function sortOrdersByDueTime<T extends { status: string; order_number: number; created_at: string; due_at?: string | null }>(orders: T[]): T[];
-export function isPickupColumnUnavailable(error: { code?: string | null; message?: string | null } | null | undefined): boolean;
+type QueryError = { code?: string | null; message?: string | null };
+export function isPickupColumnUnavailable(error: QueryError | null | undefined): boolean;
+export function selectWithPickupColumns<R extends { error: QueryError | null }>(
+  query: (columns: string) => PromiseLike<R>, pickupColumns: string, baseColumns: string,
+): Promise<R>;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  formatPickupTime, isPickupColumnUnavailable, isPickupTimeAllowed, pickupTimeOptions, sortOrdersByDueTime,
+  formatPickupTime, isPickupColumnUnavailable, isPickupTimeAllowed, pickupTimeOptions, selectWithPickupColumns, sortOrdersByDueTime,
 } from "../../src/lib/pickup-time.mjs";
 
 const laozhang = {
@@ -59,7 +59,7 @@ test("pickup times are shown in Taipei time", () => {
   assert.equal(formatPickupTime("nonsense"), "");
 });
 
-test("kitchen order puts the earliest due dish first and finished orders last", () => {
+test("kitchen order: waiting for acceptance, then earliest due, then ready, then finished", () => {
   const order = (order_number, status, created, due) => ({
     order_number, status, created_at: "2026-12-21T" + created + ":00+08:00",
     due_at: due ? "2026-12-21T" + due + ":00+08:00" : null,
@@ -69,7 +69,7 @@ test("kitchen order puts the earliest due dish first and finished orders last", 
     order(4, "pending", "12:10", "12:30"), order(3, "accepted", "11:40", "18:00"),
     order(2, "preparing", "12:00", null), order(1, "cancelled", "11:50", "12:10"),
   ];
-  assert.deepEqual(sortOrdersByDueTime(orders).map(item => item.order_number), [2, 4, 3, 5, 1, 6]);
+  assert.deepEqual(sortOrdersByDueTime(orders).map(item => item.order_number), [4, 2, 3, 5, 1, 6]);
   assert.equal(orders[0].order_number, 6); // input is not reordered
 });
 
@@ -77,4 +77,22 @@ test("missing columns are detected for the pre-migration fallback", () => {
   assert.equal(isPickupColumnUnavailable({ code: "42703", message: "column orders.due_at does not exist" }), true);
   assert.equal(isPickupColumnUnavailable({ code: "PGRST116", message: "no rows" }), false);
   assert.equal(isPickupColumnUnavailable(null), false);
+});
+
+test("reads retry without the new columns only when those are missing", async () => {
+  const run = async error => {
+    const asked = [];
+    const result = await selectWithPickupColumns(async columns => {
+      asked.push(columns);
+      return asked.length === 1 ? { data: null, error } : { data: ["old row"], error: null };
+    }, "requested_pickup_at,due_at", "id,status");
+    return { asked, result };
+  };
+  const missing = await run({ code: "42703", message: "column orders.requested_pickup_at does not exist" });
+  assert.deepEqual(missing.asked, ["requested_pickup_at,due_at,id,status", "id,status"]);
+  assert.deepEqual(missing.result.data, ["old row"]);
+  const denied = await run({ code: "42501", message: "permission denied for table orders" });
+  assert.equal(denied.asked.length, 1);
+  assert.equal(denied.result.error.code, "42501");
+  assert.equal((await run(null)).asked.length, 1);
 });
