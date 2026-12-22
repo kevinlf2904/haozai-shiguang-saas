@@ -1,0 +1,10 @@
+export const TABLE_LABEL_MAX: 20;
+export const TABLE_COUNT_MAX: 60;
+export const QR_CARD_WIDTH: 1050;
+export const QR_CARD_HEIGHT: 1480;
+export function storeOrderUrl(origin: string, slug: string, tableLabel?: string): string;
+export function tableLabelFromSearch(search: string): string;
+export function parseTableLabels(input: string): { labels: string[]; error: string };
+export function isTemporaryOrigin(origin: string): boolean;
+export function buildQrCardSvg(card: { storeName: string; url: string; tableLabel?: string }): string;
+export function qrCardFileName(storeName: string, tableLabel?: string): string;
