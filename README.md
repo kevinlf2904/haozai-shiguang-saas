@@ -43,7 +43,7 @@
 - 印出的網址是「開啟後台時的網域」加 `/store/<slug>`；桌卡多帶 `?table=<桌號>`，顧客掃了會自動選內用並填好桌號，仍可修改。桌號只是預填，不是驗證；送單時照常存進訂單。列印時輸入的桌號清單不會儲存。
 - **已印出的 QR Code 會跟著網址失效**：更改 Netlify 站名或店家 slug 後要重印。加上自訂網域時，只要不改站名並保留原本的 `*.netlify.app`，舊的仍可使用。請在正式網站上列印，不要用預覽網址（頁面會提醒）。
 - 正式網站若仍設為私人（Netlify 需登入），顧客掃了會打不開；張貼前要先改成公開，並用沒登入過的手機實測。
-- 同一間店、同一個對外 IP 每 10 分鐘最多 20 單（`create_public_order`）；很多顧客共用店內 Wi-Fi 時可能碰到。
+- 共用店內 Wi-Fi 的顧客算同一個網路，送單上限見「送單上限」。
 
 ## 環境變數
 
@@ -81,7 +81,15 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 - `store_settings.pickup_interval_minutes` 是間隔（10／15／20／30），設為 `NULL` 就關閉這家店的取餐時間選擇。店家在「營業設定」的「外帶取餐時間」自己調整；新店家與既有店家預設都是開放、15 分鐘一格。
 - `orders.requested_pickup_at` 是顧客選的時間（`NULL` 為盡快），`orders.due_at` 是應出餐時間；接單頁「依出餐順序排列」先列待接單，再依 `due_at` 排製作中的單，選擇記在該裝置。
 - Migration `20261222000200_order_pickup_time.sql` 未套用前，程式會自動退回舊欄位，點餐、接單與訂單查詢照常運作，只是不顯示取餐時間。
-- 要停用時，在「營業設定」選「不開放」即可，不必動資料庫。若一定要退回舊的下單函式：先把所有店家的 `pickup_interval_minutes` 設為 `NULL`，再於同一個交易內 `drop function` 12 個參數的 `create_public_order`，並重新執行 `20261222000100_product_sold_out_today.sql`（可重複執行，會重建 11 個參數的版本與權限）。新增的欄位保留即可。
+- 要停用時，在「營業設定」選「不開放」即可，不必動資料庫。若一定要退回舊的下單函式：先把所有店家的 `pickup_interval_minutes` 設為 `NULL`，再於同一個交易內 `drop function` 12 個參數的 `create_public_order`，並重新執行 `20261222000100_product_sold_out_today.sql`（可重複執行，會重建 11 個參數的版本與權限）。這樣做也會一併退回「送單上限」的舊規則（10 分鐘 20 筆）。新增的欄位保留即可。
+
+## 送單上限
+
+- 以「同一間店、同一個網路」計算，滾動 10 分鐘內：店家還沒接（或已取消）的訂單最多 30 筆，全部訂單最多 120 筆。店家接單後，那一筆就不再占 30 筆的額度，所以店內多桌共用 Wi-Fi 時，只要持續接單就不會被擋。
+- 網路指對外的 IPv4 位址或 IPv6 的 /64 網段（`src/lib/trusted-client-ip.mjs` 的 `clientNetwork`），只保存雜湊。桌號是顧客可以自己改的，不拿來判斷。
+- 同一支電話每 10 分鐘最多 5 筆，維持不變。超過任一上限都回 HTTP 429。
+- 兩個數字寫在 `create_public_order`，要調整請新增 migration；營運頁「點餐 QR Code」的說明文字也要一起改。
+- 上線順序：先套 `20261222000200_order_pickup_time.sql`，再套 `20261222000300_dine_in_order_limits.sql`（少了前者會直接報錯、不會改動資料庫），最後部署程式。先部署程式也能點餐，但套用前仍是原本 10 分鐘 20 筆的上限。要退回時，把 `20261222000200_order_pickup_time.sql` 裡 `create_public_order` 的那一段（從 `create function` 開始，不含前面的 `drop function`）改成 `create or replace function` 重新執行即可；新增的 `order_id` 欄位保留不影響。
 
 ## 資料保留排程
 

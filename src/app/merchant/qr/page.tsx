@@ -129,7 +129,7 @@ export default function MerchantQrPage() {
   return <main className="merchant-qr-shell">
     <div className="qr-controls">
       <header className="merchant-qr-header"><Link href="/" className="merchant-qr-brand">好在有食光 <span>店家管理</span></Link>
-        <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
+        <nav><Link href="/merchant/orders">訂單管理</Link><Link href="/merchant/stats">營業統計</Link><Link href="/merchant/products">商品管理</Link><Link href="/merchant/settings">營業設定</Link><Link href="/merchant/profile">店家資料</Link><Link href="/merchant/members">會員管理</Link><button onClick={signOut}>登出</button></nav></header>
       <StoreReviewNotice />
       <section className="merchant-qr-intro"><span>SCAN TO ORDER</span><h1>點餐 QR Code</h1><p>印出來貼在櫃台或桌上，客人用手機掃了就能點餐。</p>
         {memberships.length > 1 && <label>管理店家<select value={tenantId} onChange={event => setTenantId(event.target.value)}>{memberships.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}</select></label>}
@@ -152,7 +152,7 @@ export default function MerchantQrPage() {
           {homeScreenApp && <p className="qr-help">你是從主畫面圖示開的，如果按列印沒有反應，請改用手機瀏覽器開啟這一頁。</p>}
           <p className="qr-help">沒有印表機的話，可以在列印畫面另存成 PDF，或按卡片下方的「存成圖片」，再拿去超商印。</p>
           <p className="qr-help">紙上如果多印了網址和日期，請在列印畫面把「頁首及頁尾」取消勾選。</p>
-          <p className="qr-help">店裡有提供 Wi-Fi 的話請留意：同一個網路 10 分鐘內最多送 20 單，超過時客人會看到「送單過於頻繁」，請改用手機行動網路送出。</p>
+          <p className="qr-help">店裡有提供 Wi-Fi 的話請留意：同一個網路 10 分鐘內，還沒接的單最多 30 筆，接了就不算（取消的仍會算到滿 10 分鐘），所以忙的時候請記得隨手接單。萬一超過，客人改用手機行動網路就能送出。</p>
           <p className="qr-help">貼出去之前，請用一支沒登入過後台的手機掃掃看，確認客人打得開。</p>
           <p className="qr-address">客人會開啟：<a href={storeOrderUrl(origin, store.slug)} target="_blank" rel="noreferrer">{storeOrderUrl(origin, store.slug)}</a></p>
         </section>

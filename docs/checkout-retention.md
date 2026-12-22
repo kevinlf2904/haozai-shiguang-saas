@@ -41,7 +41,13 @@ provider is configured.
 The header value must be one valid IPv4 or IPv6 address; empty values,
 comma-separated chains, malformed values and oversized values are rejected.
 IPv6 text is canonicalized before HMAC hashing so equivalent spellings produce
-the same rate-limit identity.
+the same rate-limit identity. The key is derived from the client's network
+(`clientNetwork`): the IPv4 address, or the /64 prefix for IPv6, so devices on
+one Wi-Fi share one limit either way.
+
+Each `public_order_ip_limits` row also stores the order it was written for, so
+that accepted orders stop counting towards the smaller limit. The link is
+deleted with the row after 24 hours.
 
 The API never falls back to `x-forwarded-for` and never accepts another
 platform's header (for example, a client-forged `x-vercel-forwarded-for` is

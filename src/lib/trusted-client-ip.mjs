@@ -72,6 +72,25 @@ export function getTrustedClientIp(headers, env = process.env) {
 }
 
 /**
+ * The network an address from getTrustedClientIp belongs to, so that devices on
+ * one Wi-Fi share one order limit whether they connect over IPv4 or IPv6: the
+ * address itself for IPv4, the /64 prefix for IPv6.
+ */
+export function clientNetwork(ip) {
+  if (isIP(ip) !== 6) return ip;
+  const [head, tail] = ip.split("::").map(part => part ? part.split(":") : []);
+  const groups = tail ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
+  // IPv4 written as IPv6 (::ffff:a.b.c.d) is still one IPv4 address.
+  if (groups.slice(0, 5).every(group => group === "0") && groups[5] === "ffff") {
+    return groups.slice(6).flatMap(group => {
+      const value = parseInt(group, 16);
+      return [value >> 8, value & 255];
+    }).join(".");
+  }
+  return groups.slice(0, 4).join(":") + "::/64";
+}
+
+/**
  * Backwards-compatible wrapper that strictly resolves Vercel's ingress header.
  */
 export function getTrustedVercelClientIp(headers) {
