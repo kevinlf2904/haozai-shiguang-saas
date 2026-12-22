@@ -2,3 +2,4 @@
 
 /* Brand name stays on one line; nav wraps below it on narrow screens. */
 .merchant-settings-header{flex-wrap:wrap;gap:10px}.merchant-settings-brand{white-space:nowrap}
+.merchant-settings-header nav{flex-wrap:wrap}.merchant-settings-header nav a{white-space:nowrap}

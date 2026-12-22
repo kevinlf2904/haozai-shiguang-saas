@@ -93,6 +93,7 @@ export default function MerchantProfilePage() {
       <Link href="/" className="merchant-profile-brand">好在有食光 <span>店家管理</span></Link>
       <nav>
         <Link href="/merchant/orders">訂單管理</Link>
+        <Link href="/merchant/stats">營業統計</Link>
         <Link href="/merchant/products">商品管理</Link>
         <Link href="/merchant/settings">營業設定</Link>
         <Link href="/merchant/members">會員管理</Link>

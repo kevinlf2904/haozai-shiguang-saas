@@ -84,6 +84,12 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 
 程式碼與隔離 SQL／單元測試已完成，不代表 Netlify Scheduled Function 或 Vercel Cron 已部署或曾在 hosted Supabase 成功執行。部署後仍須驗證授權拒絕、成功執行、失敗監控與租戶清理統計。
 
+## 每日營業統計
+
+- 店家後台「營業統計」（`/merchant/stats`）顯示某一天的訂單數、營業額、已收／未收款與熱賣菜色，預設今天，可往前查。只有負責人與管理者看得到，只讀自己店的訂單。
+- 計算規則在 `src/lib/daily-stats.mjs`：以下單時間的台灣日期歸屬；已接單、製作中、可取餐、已完成才算營業額（不論是否付款），待接單與已取消另外列出；菜色金額含加購。
+- 不需要新的資料表或 migration，直接由 RLS 保護的 `orders`、`order_items` 即時計算。
+
 ## 安全原則
 
 - 不提交任何 API key、service-role key、HMAC secret、Cron secret、bootstrap secret、密碼或真實客戶資料。
