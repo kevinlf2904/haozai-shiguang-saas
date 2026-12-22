@@ -124,8 +124,7 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   await expect(page.getByRole("button", { name: "開啟手機推播" })).toBeVisible();
   const storeDevices = async () => (await admin.from("push_subscriptions").select("user_id").like("endpoint", "%/e2e-nobody")).data;
   expect(await storeDevices()).toHaveLength(0);
-  // Turning both on, then only the store's off again, by signing out: even when the
-  // device was signed up by someone else who used it before.
+  // Signing out ends it on this device, also when someone else had turned it on here.
   await page.getByRole("button", { name: "開啟手機推播" }).click();
   await expect(page.getByRole("button", { name: "關閉這台裝置的推播" })).toBeVisible();
   await page.reload();
@@ -136,6 +135,7 @@ test("單品備註一路帶到廚房；客人開啟通知後，餐好時送一�
   await page.getByRole("button", { name: "登出" }).click();
   await expect(page).toHaveURL(/\/merchant\/login$/);
   expect(await storeDevices()).toHaveLength(0);
+  expect(await page.evaluate(() => localStorage.getItem("e2e_push"))).toBeNull();
   await page.goto(trackingUrl);
 
   // Too late to ask now; the page itself shows the food is ready.

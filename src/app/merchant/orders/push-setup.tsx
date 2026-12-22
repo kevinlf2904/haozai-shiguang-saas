@@ -47,7 +47,9 @@ export default function PushSetup() {
       rememberStorePush(wanted);
       // Save it again, so it keeps working after the server dropped the record, the
       // browser changed the address or somebody else signed in here.
-      if (subscription && wanted) await saveSubscription(subscription).catch(cause => { if (!listed) throw cause; });
+      const refused = subscription && wanted
+        ? await saveSubscription(subscription).then(() => "", cause => cause instanceof Error ? cause.message : "無法儲存推播設定。") : "";
+      if (refused && !listed) { setMessage(refused); setState("error"); return; }
       setState(wanted ? "on" : "off");
     } catch {
       setState("error");
@@ -135,10 +137,9 @@ export default function PushSetup() {
         {state === "off" && <button type="button" className="order-alert-toggle" disabled={busy} onClick={() => void enable()}>
           {busy ? "開啟中…" : "開啟手機推播"}
         </button>}
-        {state === "on" && <>
-          <button type="button" className="order-alert-toggle" disabled={busy} onClick={() => void sendTest()}>傳送測試通知</button>
-          <button type="button" className="order-alert-toggle enabled" disabled={busy} onClick={() => void disable()}>關閉這台裝置的推播</button>
-        </>}
+        {state === "on" && <button type="button" className="order-alert-toggle" disabled={busy} onClick={() => void sendTest()}>傳送測試通知</button>}
+        {/* After a refused save it may still be on for whoever used this device before. */}
+        {(state === "on" || (state === "error" && message)) && <button type="button" className="order-alert-toggle enabled" disabled={busy} onClick={() => void disable()}>關閉這台裝置的推播</button>}
       </div>
     </section>
   );
