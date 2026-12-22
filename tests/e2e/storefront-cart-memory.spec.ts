@@ -116,24 +116,85 @@ test("重新整理後購物車還在；送出後可以再點一次，下架、�
   await expect(again).toHaveCount(0);
 });
 
-test("送單途中重新整理：先提醒可能已成立，確認後才能再送", async ({ page }) => {
+test("送單途中重新整理：先提醒可能已成立；選有成立會清空購物車，選沒有成立才能再送", async ({ page }) => {
+  // Sends the order, loses the answer and reloads the page.
+  const interrupt = async () => {
+    await page.getByLabel("稱呼").fill(customer);
+    await page.getByLabel("聯絡電話").fill(phone);
+    await page.getByRole("button", { name: /送出訂單/ }).click();
+    await expect(page.locator(".checkout-retry")).toContainText("可能已經送出");
+    await page.reload();
+    await expect(warning).toContainText("可能已經送出");
+    await expect(page.locator(".cart-line")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /送出訂單/ })).toBeDisabled();
+  };
+  const warning = page.locator(".checkout-interrupted");
+  await page.goto("/store/laozhang");
+  await add(page, "飯類", "白飯");
+
+  // This order never reached the server.
+  await page.route("**/api/orders", route => route.abort(), { times: 1 });
+  await interrupt();
+  await phoneScreenshot(page, "customer-interrupted-order");
+  await page.getByRole("button", { name: /沒有成立/ }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(page.locator(".cart-line")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /送出訂單/ })).toBeEnabled();
+
+  // This one did.
+  await page.route("**/api/orders", async route => { await route.fetch(); await route.abort(); }, { times: 1 });
+  await interrupt();
+  await page.getByRole("button", { name: /訂單有成立/ }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(page.locator(".cart-line")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "再點一次" })).toContainText("白飯 ×1");
+  await page.reload();
+  await expect(page.getByRole("region", { name: "再點一次" })).toBeVisible();
+  await expect(page.locator(".cart-line")).toHaveCount(0);
+  const { count } = await admin.from("orders").select("id", { count: "exact", head: true })
+    .eq("tenant_id", restore!.tenantId).eq("customer_name", customer);
+  expect(count).toBe(1);
+});
+
+test("同一支手機開兩個分頁：購物車同步，舊分頁不會蓋掉或重送", async ({ page, context }) => {
+  await page.goto("/store/laozhang");
+  await expect(page.getByRole("button", { name: "飯類", exact: true })).toBeVisible();
+  const second = await context.newPage();
+  await second.goto("/store/laozhang");
+  await add(second, "飯類", "白飯");
+  await expect(page.locator(".cart-line")).toHaveCount(1);
+  // The older tab only refreshes its menu; the saved cart stays as it was.
+  const before = await second.evaluate(() => localStorage.getItem("haoshiguang_cart:laozhang"));
+  const refreshed = page.waitForResponse(response => response.url().includes("/api/store-settings"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await refreshed;
+  await expect(page.locator(".cart-line")).toHaveCount(1);
+  expect(await second.evaluate(() => localStorage.getItem("haoshiguang_cart:laozhang"))).toBe(before);
+
+  await second.getByLabel("稱呼").fill(customer);
+  await second.getByLabel("聯絡電話").fill(phone);
+  await second.route("**/api/orders", route => route.abort(), { times: 1 });
+  await second.getByRole("button", { name: /送出訂單/ }).click();
+  await expect(second.locator(".checkout-retry")).toBeVisible();
+  // The other tab must not send the same food while the result is unknown.
+  await expect(page.locator(".checkout-interrupted")).toBeVisible();
+  await expect(page.getByRole("button", { name: /送出訂單/ })).toBeDisabled();
+  await second.getByRole("button", { name: /確認這筆訂單/ }).click();
+  await expect(second.getByText("訂單已建立")).toBeVisible();
+  await expect(page.locator(".checkout-interrupted")).toHaveCount(0);
+  await expect(page.locator(".cart-line")).toHaveCount(0);
+});
+
+test("瀏覽器不讓網站存資料時，仍然可以點餐", async ({ page }) => {
+  await page.addInitScript(() => {
+    for (const kind of ["localStorage", "sessionStorage"]) {
+      Object.defineProperty(window, kind, { configurable: true, get() { throw new DOMException("blocked", "SecurityError"); } });
+    }
+  });
   await page.goto("/store/laozhang");
   await add(page, "飯類", "白飯");
   await page.getByLabel("稱呼").fill(customer);
   await page.getByLabel("聯絡電話").fill(phone);
-  // The order is created, but the page is reloaded before the answer arrives.
-  await page.route("**/api/orders", async route => { await route.fetch(); await route.abort(); }, { times: 1 });
   await page.getByRole("button", { name: /送出訂單/ }).click();
-  await expect(page.locator(".checkout-retry")).toBeVisible();
-  await page.reload();
-  const warning = page.locator(".checkout-interrupted");
-  await expect(warning).toContainText("可能已經送出");
-  await expect(page.locator(".cart-line")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: /送出訂單/ })).toBeDisabled();
-  await page.getByRole("button", { name: /已確認沒有成立/ }).click();
-  await expect(warning).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /送出訂單/ })).toBeEnabled();
-  await page.reload();
-  await expect(page.locator(".cart-line")).toHaveCount(1);
-  await expect(warning).toHaveCount(0);
+  await expect(page.getByText("訂單已建立")).toBeVisible();
 });

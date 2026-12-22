@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  addToCart, buildCartLine, CART_MAX_AGE_MS, orderItems, parseSavedCart, rebuildCart, rebuildNotice, refreshCart, selectionSummary, serializeCart,
+  addToCart, buildCartLine, CART_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, rebuildCart, rebuildNotice, refreshCart, selectionSummary, serializeCart,
 } from "../../src/lib/cart.mjs";
 
 const staple = {
@@ -29,6 +29,13 @@ test("the same dish and options share a line; the order of ticking does not matt
   assert.equal(again[1].quantity, 2);
   assert.equal(selectionSummary(pork, cart[1].selections), "主食：炒飯 · 加料：滷蛋、青菜");
   assert.deepEqual(orderItems(cart)[0], { productId: "p1", quantity: 2, selections: [] });
+});
+
+test("one line never goes above what the database accepts", () => {
+  let full = [buildCartLine(noodles, [], MAX_QUANTITY)];
+  full = addToCart(full, noodles, []);
+  assert.equal(full[0].quantity, MAX_QUANTITY);
+  assert.equal(rebuildCart(parseSavedCart(serializeCart(full, 1), CART_MAX_AGE_MS, 1), menu).lines[0].quantity, MAX_QUANTITY);
 });
 
 test("incomplete, unknown and excessive options are marked invalid", () => {

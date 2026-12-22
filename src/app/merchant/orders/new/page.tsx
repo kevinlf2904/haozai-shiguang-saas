@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import ModifierDialog from "@/app/_components/modifier-dialog";
 import {
-  addToCart, orderItems, refreshCart, selectionSummary, type CartLine, type CartSelection, type MenuItem, type ModifierGroup,
+  addToCart, MAX_QUANTITY, orderItems, refreshCart, selectionSummary, type CartLine, type CartSelection, type MenuItem, type ModifierGroup,
 } from "@/lib/cart.mjs";
 import type { StoreOrderSource } from "@/lib/merchant-order.mjs";
+import { shouldPollDocument } from "@/lib/polling-policy.mjs";
 import "../orders.css";
 import "./new-order.css";
 
@@ -45,6 +46,7 @@ export default function NewMerchantOrderPage() {
   // repeated unchanged until it is known. Nothing can be edited meanwhile.
   const [unconfirmed, setUnconfirmed] = useState<{ key: string; body: string } | null>(null);
   const [created, setCreated] = useState<Created | null>(null);
+  const latestMenuRequest = useRef(0);
 
   const store = stores.find(item => item.tenant_id === tenantId)?.tenants;
   const slug = store?.slug;
@@ -67,12 +69,15 @@ export default function NewMerchantOrderPage() {
 
   // The same menu customers see: live prices, options and 今日售完.
   const loadMenu = useCallback(async () => {
+    // Only the newest request may fill the page when stores are switched quickly.
+    const requestId = ++latestMenuRequest.current;
     if (!slug) return;
     setLoading(true);
     try {
       const { response, result } = await fetchJson<{
         categories?: Category[]; products?: Omit<MenuItem, "modifierGroups">[]; modifierGroupsByProduct?: Record<string, ModifierGroup[]>;
       }>("/api/store-settings?slug=" + encodeURIComponent(slug));
+      if (requestId !== latestMenuRequest.current) return;
       if (response.status === 404) throw new Error("店家通過平台審核後才能加單。");
       if (!response.ok || !result.products) throw new Error(result.error || "無法讀取菜單，請稍後再試。");
       const items: MenuItem[] = result.products.map(product => ({ ...product, modifierGroups: result.modifierGroupsByProduct?.[product.id] || [] }));
@@ -82,14 +87,24 @@ export default function NewMerchantOrderPage() {
       setCart(current => refreshCart(current, items));
       setSelected(current => current ? items.find(item => item.id === current.id) ?? null : null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "無法讀取菜單，請稍後再試。");
+      if (requestId === latestMenuRequest.current) setError(cause instanceof Error ? cause.message : "無法讀取菜單，請稍後再試。");
     } finally {
-      setLoading(false);
+      if (requestId === latestMenuRequest.current) setLoading(false);
     }
   }, [slug]);
 
   useEffect(() => { void loadStores(); }, [loadStores]);
-  useEffect(() => { void loadMenu(); }, [loadMenu]);
+  // Prices or 今日售完 may have changed while this page was in the background.
+  useEffect(() => {
+    void loadMenu();
+    const refreshWhenVisible = () => { if (shouldPollDocument(document.visibilityState)) void loadMenu(); };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [loadMenu]);
 
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
   const total = useMemo(() => cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0), [cart]);
@@ -111,7 +126,7 @@ export default function NewMerchantOrderPage() {
 
   function changeQuantity(key: string, delta: number) {
     setCart(current => current
-      .map(line => line.key === key ? { ...line, quantity: Math.min(99, line.quantity + delta) } : line)
+      .map(line => line.key === key ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + delta) } : line)
       .filter(line => line.quantity > 0));
   }
 
@@ -123,7 +138,11 @@ export default function NewMerchantOrderPage() {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key }, body,
       }).catch(() => { throw new Error("連不上網路，還不確定有沒有加進去。"); });
       const result = await response.json().catch(() => ({})) as { order?: Created; error?: string };
-      // 4xx means the order was not created; anything else unclear may have been.
+      // Losing access says nothing about an earlier send of the same order.
+      if (unconfirmed && (response.status === 401 || response.status === 403)) {
+        throw new Error("登入已經過期，還不確定剛才那筆有沒有加進去。請另開分頁登入，在訂單管理確認後再回來。");
+      }
+      // Any other 4xx means the order was not created; anything else unclear may have been.
       answered = response.ok ? Boolean(result.order) : response.status < 500;
       if (response.status === 401) { router.replace("/merchant/login"); return; }
       if (response.status === 409) void loadMenu();
@@ -171,7 +190,7 @@ export default function NewMerchantOrderPage() {
           <h2>這筆訂單 <span>{count} 份</span></h2>
           {cart.length === 0 ? <p className="new-order-empty">從菜單點選餐點。</p> : <ul className="new-order-lines">{cart.map(line => <li key={line.key}>
             <div><strong>{line.item.name}</strong>{selectionSummary(line.item, line.selections) && <small>{selectionSummary(line.item, line.selections)}</small>}{!unconfirmed && line.invalid && <small className="is-warning">{line.soldOut ? "今日已售完，請移除" : "規格已更新，請移除後重選"}</small>}<span>{money(line.unitPrice * line.quantity)}</span></div>
-            <div className="new-order-quantity"><button type="button" disabled={locked} aria-label={"減少" + line.item.name} onClick={() => changeQuantity(line.key, -1)}>−</button><b>{line.quantity}</b><button type="button" disabled={locked || line.invalid} aria-label={"增加" + line.item.name} onClick={() => changeQuantity(line.key, 1)}>＋</button></div>
+            <div className="new-order-quantity"><button type="button" disabled={locked} aria-label={"減少" + line.item.name} onClick={() => changeQuantity(line.key, -1)}>−</button><b>{line.quantity}</b><button type="button" disabled={locked || line.invalid || line.quantity >= MAX_QUANTITY} aria-label={"增加" + line.item.name} onClick={() => changeQuantity(line.key, 1)}>＋</button></div>
           </li>)}</ul>}
           <fieldset className="new-order-form" disabled={locked}>
             <div className="new-order-choice" role="group" aria-label="怎麼點的">{(["walk_in", "phone"] as const).map(value => <button key={value} type="button" aria-pressed={form.source === value} onClick={() => update({ source: value })}>{value === "phone" ? "電話點餐" : "現場點餐"}</button>)}</div>

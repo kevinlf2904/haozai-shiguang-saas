@@ -125,6 +125,11 @@ begin
     raise exception 'walk_in_order_stored_wrong: %', to_jsonb(v_order);
   end if;
 
+  -- A mistyped store order can be voided even when completed, and stays voided.
+  update public.orders set status = 'cancelled' where id = v_order.id;
+  perform pg_temp.expect_refused('voided order reopened', 'invalid_order_status_transition', format(
+    'update public.orders set status = ''completed'' where id = %L', v_order.id));
+
   -- Nothing above touched the limits customers share.
   if exists (select 1 from public.public_order_ip_limits r join public.orders o on o.id = r.order_id where o.source <> 'online')
      or (select count(*) from public.public_order_ip_limits) <> c.ip_rows
@@ -147,6 +152,15 @@ begin
   ) or (select count(*) from public.order_items where order_id = (v_result ->> 'id')::uuid) <> 2 then
     raise exception 'manual_and_online_orders_price_differently';
   end if;
+  -- A completed online order still cannot be cancelled.
+  update public.orders set status = 'accepted' where id = (v_public ->> 'id')::uuid;
+  update public.orders set status = 'preparing' where id = (v_public ->> 'id')::uuid;
+  update public.orders set status = 'ready' where id = (v_public ->> 'id')::uuid;
+  perform pg_temp.expect_refused('ready online order cancelled', 'invalid_order_status_transition', format(
+    'update public.orders set status = ''cancelled'' where id = %L', v_public ->> 'id'));
+  update public.orders set status = 'completed' where id = (v_public ->> 'id')::uuid;
+  perform pg_temp.expect_refused('completed online order cancelled', 'invalid_order_status_transition', format(
+    'update public.orders set status = ''cancelled'' where id = %L', v_public ->> 'id'));
   if (select customer_phone from public.orders where id = (v_result ->> 'id')::uuid) <> '0912345678'
      or (select source from public.orders where id = (v_public ->> 'id')::uuid) <> 'online' then
     raise exception 'phone_or_source_stored_wrong';

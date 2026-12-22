@@ -9,9 +9,10 @@ import { tableLabelFromSearch } from "@/lib/store-qr.mjs";
 import { isStoreOpenAt } from "@/lib/store-hours.mjs";
 import { formatPickupTime, isPickupTimeAllowed, pickupTimeOptions } from "@/lib/pickup-time.mjs";
 import {
-  addToCart, CART_MAX_AGE_MS, LAST_ORDER_MAX_AGE_MS, orderItems, parseSavedCart, rebuildCart, rebuildNotice, refreshCart,
+  addToCart, CART_MAX_AGE_MS, LAST_ORDER_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, rebuildCart, rebuildNotice, refreshCart,
   selectionsAreValid, selectionSummary, serializeCart, type CartLine, type CartSelection, type MenuItem, type ModifierGroup, type SavedLine,
 } from "@/lib/cart.mjs";
+import { readStored, writeStored } from "@/lib/browser-storage";
 import ModifierDialog from "@/app/_components/modifier-dialog";
 import "./storefront.css";
 
@@ -25,14 +26,12 @@ const savedCartKey = (slug: string) => "haoshiguang_cart:" + slug;
 const lastOrderKey = (slug: string) => "haoshiguang_last_order:" + slug;
 const sendingKey = (slug: string) => "haoshiguang_checkout_sending:" + slug;
 
-// Browser storage can be blocked or full; the menu works without it.
-function readStored(key: string) {
-  try { return window.localStorage.getItem(key); } catch { return null; }
-}
-function writeStored(key: string, value: string | null) {
-  try {
-    if (value === null) window.localStorage.removeItem(key); else window.localStorage.setItem(key, value);
-  } catch { /* keep it for this visit only */ }
+const idempotencyStorageKey = (slug: string) => "haoshiguang_checkout_idempotency:" + slug;
+
+/** True when an order sent from this browser never got a clear answer. */
+function hasUnansweredOrder(slug: string) {
+  const sentAt = Number(readStored(sendingKey(slug)));
+  return sentAt > 0 && Date.now() - sentAt < CART_MAX_AGE_MS;
 }
 
 function DishArt({ photoUrl, category }: { photoUrl?: string | null; category: string }) {
@@ -85,6 +84,12 @@ export default function StorefrontPage() {
   // The page was closed or reloaded while an order was being sent: it may exist.
   const [interrupted, setInterrupted] = useState(false);
   const cartPanelRef = useRef<HTMLElement>(null);
+  // Set when the customer changes the cart, as opposed to a menu refresh.
+  const cartChanged = useRef(false);
+  const lockedRef = useRef(false);
+  const menuRef = useRef<MenuItem[]>([]);
+  lockedRef.current = locked;
+  menuRef.current = menuItems;
   const refreshStorefrontRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -93,17 +98,37 @@ export default function StorefrontPage() {
   }, []);
 
   useEffect(() => {
-    const savedKey = window.sessionStorage.getItem("haoshiguang_checkout_idempotency:" + params.slug);
+    const savedKey = readStored(idempotencyStorageKey(params.slug), "sessionStorage");
     if (savedKey) setIdempotencyKey(savedKey);
-    setLastOrder(parseSavedCart(readStored(lastOrderKey(params.slug)), LAST_ORDER_MAX_AGE_MS));
-    const sentAt = Number(readStored(sendingKey(params.slug)));
-    setInterrupted(sentAt > 0 && Date.now() - sentAt < CART_MAX_AGE_MS);
+    const remembered = parseSavedCart(readStored(lastOrderKey(params.slug)), LAST_ORDER_MAX_AGE_MS);
+    setLastOrder(remembered);
+    // Too old to offer again, so it should not stay behind either.
+    if (!remembered.length) writeStored(lastOrderKey(params.slug), null);
+    setInterrupted(hasUnansweredOrder(params.slug));
   }, [params.slug]);
 
   // Keep the chosen dishes through a reload. Name, phone, table and note are not saved.
+  // Only the customer's own changes are written, so an older tab refreshing its
+  // menu never overwrites the cart of the tab in use.
   useEffect(() => {
-    if (cartRestored) writeStored(savedCartKey(params.slug), cart.length ? serializeCart(cart) : null);
+    if (!cartRestored || !cartChanged.current) return;
+    cartChanged.current = false;
+    writeStored(savedCartKey(params.slug), cart.length ? serializeCart(cart) : null);
   }, [cart, cartRestored, params.slug]);
+
+  // Another tab of this store (scanning the table code again opens one) changed the
+  // cart or is sending an order: follow it instead of ordering the same food twice.
+  useEffect(() => {
+    const followOtherTab = (event: StorageEvent) => {
+      if (event.key === sendingKey(params.slug)) setInterrupted(hasUnansweredOrder(params.slug));
+      if (event.key !== savedCartKey(params.slug) || lockedRef.current || !menuRef.current.length) return;
+      setIdempotencyKey("");
+      writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
+      setCart(rebuildCart(parseSavedCart(event.newValue, CART_MAX_AGE_MS), menuRef.current).lines);
+    };
+    window.addEventListener("storage", followOtherTab);
+    return () => window.removeEventListener("storage", followOtherTab);
+  }, [params.slug]);
 
   // A table's printed QR Code opens this page with ?table=…: start as a dine-in order for it.
   useEffect(() => {
@@ -143,8 +168,11 @@ export default function StorefrontPage() {
         } else {
           restored = true;
           const saved = rebuildCart(parseSavedCart(readStored(savedCartKey(params.slug)), CART_MAX_AGE_MS), nextProducts);
+          const notice = rebuildNotice(saved);
+          // Once told, the customer is not told again after the next reload.
+          cartChanged.current = notice !== "";
           setCart(saved.lines);
-          setCartNotice(rebuildNotice(saved));
+          setCartNotice(notice);
           setRestoredSlug(params.slug);
         }
         setSettingsError(false);
@@ -178,29 +206,33 @@ export default function StorefrontPage() {
   const subtotal = useMemo(() => cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0), [cart]);
   // What 「再點一次」 would bring back, named from today's menu.
   const reorder = useMemo(() => rebuildCart(lastOrder, menuItems, { onlyOrderable: true }), [lastOrder, menuItems]);
-  const showReorder = cartRestored && cart.length === 0 && lastOrder.length > 0 && !confirmedOrder && !locked;
+  const showReorder = cartRestored && cart.length === 0 && lastOrder.length > 0 && !confirmedOrder && !locked && !interrupted;
 
   function invalidateCheckoutAttempt() {
     if (!idempotencyKey) return;
     setIdempotencyKey("");
-    window.sessionStorage.removeItem("haoshiguang_checkout_idempotency:" + params.slug);
+    writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
   }
 
   function addConfigured(item: MenuItem, selections: CartSelection[]) {
     if (locked || item.sold_out_today) return;
     if (!selectionsAreValid(item, selections)) return;
     invalidateCheckoutAttempt();
+    cartChanged.current = true;
     setCart(current => addToCart(current, item, selections));
   }
 
   function orderAgain() {
     if (locked) return;
     invalidateCheckoutAttempt();
+    cartChanged.current = true;
     setCart(reorder.lines);
-    setCartNotice(rebuildNotice(reorder, { onlyOrderable: true }));
+    const notice = rebuildNotice(reorder, { onlyOrderable: true });
+    setCartNotice(notice);
     setShowCart(true);
-    // On a phone the cart sits below the whole menu.
-    if (window.matchMedia("(max-width: 680px)").matches) {
+    // On a phone the cart sits below the whole menu. Stay here when there is
+    // something to read first; the notice appears where the button was.
+    if (!notice && window.matchMedia("(max-width: 680px)").matches) {
       window.setTimeout(() => cartPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     }
   }
@@ -210,10 +242,24 @@ export default function StorefrontPage() {
     setLastOrder([]);
   }
 
-  function dismissInterrupted() {
+  /** The customer asked the store whether the interrupted order exists. */
+  function settleInterrupted(orderExists: boolean) {
     writeStored(sendingKey(params.slug), null);
     invalidateCheckoutAttempt();
     setInterrupted(false);
+    if (!orderExists) return;
+    // These dishes are already ordered: empty the cart so they are not sent again.
+    if (cart.length) rememberLastOrder(cart);
+    cartChanged.current = true;
+    setCart([]);
+    setCartNotice("");
+  }
+
+  /** Dishes and options only, for 「再點一次」 on this device. */
+  function rememberLastOrder(lines: CartLine[]) {
+    const text = serializeCart(lines);
+    writeStored(lastOrderKey(params.slug), text);
+    setLastOrder(parseSavedCart(text, LAST_ORDER_MAX_AGE_MS));
   }
 
   function add(item: MenuItem) {
@@ -230,6 +276,8 @@ export default function StorefrontPage() {
     // No checks here for a repeat: the database returns the existing order, or
     // applies its own checks when there is none.
     if (unconfirmed) return sendOrder(unconfirmed.key, unconfirmed.body, unconfirmed.cart);
+    // Another tab may have sent an order since this page was opened.
+    if (interrupted || hasUnansweredOrder(params.slug)) return setInterrupted(true);
     if (settingsLoading || settingsError || !isOpenNow) return setCheckoutError("店家目前未開放線上接單，請稍後再試。");
     if (cart.length === 0) return setCheckoutError("請先選擇餐點。");
     if (cart.some(line => line.soldOut)) return setCheckoutError("購物車裡有餐點今天已售完，請先移除再送出。");
@@ -253,12 +301,12 @@ export default function StorefrontPage() {
     let answered = false;
     try {
       setIdempotencyKey(requestKey);
-      window.sessionStorage.setItem("haoshiguang_checkout_idempotency:" + params.slug, requestKey);
+      writeStored(idempotencyStorageKey(params.slug), requestKey, "sessionStorage");
       writeStored(sendingKey(params.slug), String(Date.now()));
       const response = await fetch("/api/orders", {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": requestKey }, body,
-      });
-      const result = await response.json() as { order?: ConfirmedOrder; error?: string };
+      }).catch(() => { throw new Error("網路連線異常，請稍後再試。"); });
+      const result = await response.json().catch(() => ({})) as { order?: ConfirmedOrder; error?: string };
       // 4xx means there is no such order; 5xx can follow an order that was created.
       answered = response.status >= 400 && response.status < 500;
       if (answered) { setUnconfirmed(null); writeStored(sendingKey(params.slug), null); }
@@ -272,14 +320,12 @@ export default function StorefrontPage() {
         throw new Error("訂單已送出，但查詢連結資料異常，請聯絡店家確認。");
       }
       setConfirmedOrder({ ...result.order, total: confirmedTotal });
+      cartChanged.current = true;
       setCart([]); setIdempotencyKey(""); setPickupAt(""); setUnconfirmed(null); setCartNotice("");
       answered = true;
       writeStored(sendingKey(params.slug), null);
-      // Dishes and options only, for 「再點一次」 on this device.
-      const sent = serializeCart(sentCart);
-      writeStored(lastOrderKey(params.slug), sent);
-      setLastOrder(parseSavedCart(sent, LAST_ORDER_MAX_AGE_MS));
-      window.sessionStorage.removeItem("haoshiguang_checkout_idempotency:" + params.slug);
+      rememberLastOrder(sentCart);
+      writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
     } catch (error) {
       if (!answered) setUnconfirmed({ key: requestKey, body, cart: sentCart });
       setCheckoutError(error instanceof Error ? error.message : "網路連線異常，請稍後再試。");
@@ -288,7 +334,8 @@ export default function StorefrontPage() {
 
   function changeQuantity(key: string, delta: number) {
     invalidateCheckoutAttempt();
-    setCart(current => current.map(line => line.key === key ? { ...line, quantity: line.quantity + delta } : line).filter(line => line.quantity > 0));
+    cartChanged.current = true;
+    setCart(current => current.map(line => line.key === key ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + delta) } : line).filter(line => line.quantity > 0));
   }
 
   if (settingsError && !tenant) return <main className="order-shell"><section className="store-option-note"><strong>店家資訊暫時無法讀取</strong><span>請稍後重新整理頁面。</span></section></main>;
@@ -297,6 +344,8 @@ export default function StorefrontPage() {
     <header className="store-header"><Link className="store-brand" href="/">好在有食光</Link><span className="store-header-note">線上點餐 · PICK UP SOMETHING GOOD</span><button className="cart-mobile" onClick={() => setShowCart(!showCart)} aria-label="開啟購物車">購物車 <b>{count}</b></button></header>
     <section className="store-hero"><div className="store-hero-copy"><span className="eyebrow">{tenant?.area_label?.trim() || "線上點餐 · 到店取餐"}</span><h1>{tenant?.name || "好在有食光店家"}</h1><p>{tenant?.tagline?.trim() || "線上選好餐點，送出後到店取餐、現場付款。"}</p><div className="store-meta"><span>⌖ {tenant?.address || "店家地址尚未設定"}</span>{tenant?.phone && <a href={"tel:" + tenant.phone}>☎ {tenant.phone}</a>}</div><div className={"store-order-status " + (settingsLoading ? "loading" : isOpenNow ? "open" : "closed")} role="status">{settingsLoading ? "正在確認營業狀態…" : settingsError ? "營業資訊暫時無法讀取" : isOpenNow ? "線上接單中 · 預計備餐 " + (storeSettings?.prep_time_minutes ?? 20) + " 分鐘" : "目前暫停線上接單"}</div></div><div className="hero-stamp"><span>好在有食光</span><b>GOOD<br/>FOOD<br/>GOOD DAY</b></div></section>
     {scannedTable && fulfillment === "dine_in" && tableLabel === scannedTable && <p className="store-table-note"><strong>內用 · 桌號 {scannedTable}</strong><span>已幫您填好桌號，要換桌或改外帶，送出前都可以改。</span></p>}
+    {interrupted&&!locked&&<section className="checkout-interrupted" role="alert"><strong>上一筆訂單可能已經送出</strong><span>剛才送出訂單時沒有收到結果，還不確定有沒有成立。{tenant?.phone?<>請先打電話 <a href={"tel:"+tenant.phone}>{tenant.phone}</a> 向店家確認，避免重複點餐。</>:"請先向店家確認，避免重複點餐。"}</span><div><button type="button" onClick={()=>settleInterrupted(true)}>訂單有成立，清空購物車</button><button type="button" onClick={()=>settleInterrupted(false)}>沒有成立，我要重新送出</button></div></section>}
+    {cartNotice&&<p className="cart-notice" role="status"><span>{cartNotice}</span><button type="button" onClick={()=>setCartNotice("")}>知道了</button></p>}
     <div className="store-layout">
       <section className="menu-section"><div className="section-heading"><div><span className="eyebrow">OUR MENU</span><h2>今天想吃點什麼？</h2></div><span className="menu-count">{menuItems.length} 道好味道</span></div>
         {showReorder&&<section className="store-reorder" aria-label="再點一次"><div><strong>再點一次上次的餐點</strong><p>{lastOrder.map(line=>line.name+" ×"+line.quantity).join("、")}</p>{reorder.lines.length===0&&<p>這些餐點今天都沒有供應。</p>}<button type="button" className="store-reorder-forget" onClick={forgetLastOrder}>清除紀錄</button></div><button type="button" className="store-reorder-add" disabled={!isOpenNow||settingsLoading||reorder.lines.length===0} onClick={orderAgain}>再點一次</button></section>}
@@ -304,8 +353,7 @@ export default function StorefrontPage() {
         <div className="menu-grid">{visibleItems.map(item=><article className={"menu-card"+(item.sold_out_today?" is-sold-out":"")} key={item.id}><DishArt photoUrl={item.photo_url} category={activeCategoryName}/><div className="dish-info"><div className="dish-title-row"><h3>{item.name}</h3><strong>{money(item.price)}</strong></div>{item.description?<p>{item.description}</p>:<p className="dish-subtle">店家每日新鮮製作</p>}{item.modifierGroups.length>0&&!item.sold_out_today&&<small className="modifier-hint">{item.modifierGroups.length} 組規格可選</small>}{item.sold_out_today?<span className="sold-out-badge" role="status">今日售完</span>:<button className="add-button" onClick={()=>add(item)} disabled={!isOpenNow||settingsLoading||locked} aria-label={"加入"+item.name}>＋ {item.modifierGroups.length?"選規格":"加入"}</button>}</div></article>)}</div>
       </section>
       <aside ref={cartPanelRef} className={"cart-panel "+(showCart?"cart-open":"")}><div className="cart-heading"><div><span className="eyebrow">YOUR ORDER</span><h2>訂單明細</h2></div><span className="cart-count">{count} 件</span></div>
-        {cartNotice&&<p className="cart-notice" role="status"><span>{cartNotice}</span><button type="button" onClick={()=>setCartNotice("")}>知道了</button></p>}
-        {cart.length===0?<div className="empty-cart"><span>🥣</span><strong>購物車還是空的</strong><p>選幾道喜歡的餐點，開始今天的美味。</p></div>:<div className="cart-lines">{cart.map(line=><div className="cart-line" key={line.key}><div className="cart-line-main"><strong>{line.item.name}</strong><span>{money(line.unitPrice)} / 份</span>{selectionSummary(line.item,line.selections)&&<small>{selectionSummary(line.item,line.selections)}</small>}{unconfirmed?null:line.soldOut?<small className="cart-invalid">今日已售完，請移除</small>:line.invalid&&<small className="cart-invalid">規格已更新，請重新選擇</small>}</div><div className="quantity-control"><button onClick={()=>changeQuantity(line.key,-1)} disabled={locked} aria-label={"減少"+line.item.name}>−</button><b>{line.quantity}</b><button onClick={()=>changeQuantity(line.key,1)} disabled={line.soldOut||locked} aria-label={"增加"+line.item.name}>＋</button></div></div>)}</div>}
+        {cart.length===0?<div className="empty-cart"><span>🥣</span><strong>購物車還是空的</strong><p>選幾道喜歡的餐點，開始今天的美味。</p></div>:<div className="cart-lines">{cart.map(line=><div className="cart-line" key={line.key}><div className="cart-line-main"><strong>{line.item.name}</strong><span>{money(line.unitPrice)} / 份</span>{selectionSummary(line.item,line.selections)&&<small>{selectionSummary(line.item,line.selections)}</small>}{unconfirmed?null:line.soldOut?<small className="cart-invalid">今日已售完，請移除</small>:line.invalid&&<small className="cart-invalid">規格已更新，請重新選擇</small>}</div><div className="quantity-control"><button onClick={()=>changeQuantity(line.key,-1)} disabled={locked} aria-label={"減少"+line.item.name}>−</button><b>{line.quantity}</b><button onClick={()=>changeQuantity(line.key,1)} disabled={line.soldOut||locked||line.quantity>=MAX_QUANTITY} aria-label={"增加"+line.item.name}>＋</button></div></div>)}</div>}
         <fieldset className="cart-form" disabled={locked}><label className="field-label">取餐方式</label><div className="fulfillment-switch"><button className={fulfillment==="takeaway"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("takeaway");}}>外帶</button><button className={fulfillment==="dine_in"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("dine_in");}}>內用</button></div>
           {fulfillment==="dine_in"&&<label className="field-label">桌號<input value={tableLabel} onChange={e=>{invalidateCheckoutAttempt();setTableLabel(e.target.value);}} placeholder="請輸入桌號"/></label>}
           {fulfillment==="takeaway"&&(pickupOptions.length>0||pickupAt!=="")&&<label className="field-label">取餐時間<select value={pickupAt} aria-invalid={pickupUnavailable} onChange={e=>{invalidateCheckoutAttempt();setCheckoutError("");setPickupAt(e.target.value);}}><option value="">盡快（約 {storeSettings?.prep_time_minutes??20} 分鐘）</option>{pickupAt!==""&&!pickupOptions.some(option=>option.value===pickupAt)&&<option value={pickupAt}>{formatPickupTime(pickupAt)}{pickupUnavailable?"（已無法選擇）":""}</option>}{pickupOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>{pickupUnavailable&&<small className="cart-invalid">這個時間已無法選擇，請重新選擇</small>}</label>}
@@ -314,7 +362,7 @@ export default function StorefrontPage() {
           <label className="field-label">備註（選填）<textarea value={note} onChange={e=>{invalidateCheckoutAttempt();setNote(e.target.value);}} placeholder="例如：不要香菜、餐具不用..." rows={2}/></label>
         </fieldset>
         <div className="cart-total"><span>商品小計</span><strong>{money(subtotal)}</strong></div>
-        {confirmedOrder?<div className="checkout-result" role="status"><strong>訂單已建立</strong><b>訂單編號 #{confirmedOrder.order_number}</b><span>應付金額 {money(confirmedOrder.total)}</span>{confirmedOrder.requested_pickup_at&&<p className="checkout-pickup">取餐時間 {formatPickupTime(confirmedOrder.requested_pickup_at)}</p>}<small>目前僅支援現場付款。請使用下方專屬連結查看訂單進度。</small><Link className="track-order-link" href={"/order/"+confirmedOrder.tracking_token}>查看訂單進度 →</Link><button onClick={()=>setConfirmedOrder(null)}>繼續點餐</button></div>:<>{interrupted&&!submitting&&!unconfirmed&&<div className="checkout-interrupted" role="alert"><strong>上一筆訂單可能已經送出</strong><span>剛才送出訂單時頁面被關掉或重新整理，還不確定有沒有成立。{tenant?.phone?<>請先打電話 <a href={"tel:"+tenant.phone}>{tenant.phone}</a> 向店家確認，避免重複點餐。</>:"請先向店家確認，避免重複點餐。"}</span><button type="button" onClick={dismissInterrupted}>已確認沒有成立，重新點餐</button></div>}<button className="checkout-button" onClick={submitOrder} disabled={submitting||(!unconfirmed&&(interrupted||settingsLoading||settingsError||!isOpenNow||cart.length===0||cart.some(line=>line.invalid)))}>{submitting?"正在送出…":unconfirmed?"確認這筆訂單":"送出訂單"} <span>→</span></button>{checkoutError&&<p className="checkout-error" role="alert">{checkoutError}</p>}{unconfirmed&&!submitting&&<p className="checkout-retry" role="status">這筆訂單可能已經送出。請按「確認這筆訂單」，不會重複下單；若一直無法確認，請直接聯絡店家。</p>}{!LEGAL_PAGES_DRAFT&&<p className="checkout-consent">送出訂單即表示您同意<Link href="/terms">服務條款</Link>，並已閱讀<Link href="/privacy">隱私權政策</Link>。</p>}<p className="checkout-hint">{settingsLoading?"正在確認店家營業狀態…":settingsError?"暫時無法確認營業資訊，請稍後重試。":!isOpenNow?"店家目前未開放線上接單，您可以先瀏覽菜單。":"預計備餐時間約 "+(storeSettings?.prep_time_minutes??20)+" 分鐘。送出後會建立待確認訂單；目前僅支援現場付款。"}</p></>}
+        {confirmedOrder?<div className="checkout-result" role="status"><strong>訂單已建立</strong><b>訂單編號 #{confirmedOrder.order_number}</b><span>應付金額 {money(confirmedOrder.total)}</span>{confirmedOrder.requested_pickup_at&&<p className="checkout-pickup">取餐時間 {formatPickupTime(confirmedOrder.requested_pickup_at)}</p>}<small>目前僅支援現場付款。請使用下方專屬連結查看訂單進度。</small><Link className="track-order-link" href={"/order/"+confirmedOrder.tracking_token}>查看訂單進度 →</Link><button onClick={()=>setConfirmedOrder(null)}>繼續點餐</button></div>:<><button className="checkout-button" onClick={submitOrder} disabled={submitting||(!unconfirmed&&(interrupted||settingsLoading||settingsError||!isOpenNow||cart.length===0||cart.some(line=>line.invalid)))}>{submitting?"正在送出…":unconfirmed?"確認這筆訂單":"送出訂單"} <span>→</span></button>{interrupted&&!locked&&<p className="checkout-retry">請先處理頁面上方「上一筆訂單可能已經送出」的提醒。</p>}{checkoutError&&<p className="checkout-error" role="alert">{checkoutError}</p>}{unconfirmed&&!submitting&&<p className="checkout-retry" role="status">這筆訂單可能已經送出。請按「確認這筆訂單」，不會重複下單；若一直無法確認，請直接聯絡店家。</p>}{!LEGAL_PAGES_DRAFT&&<p className="checkout-consent">送出訂單即表示您同意<Link href="/terms">服務條款</Link>，並已閱讀<Link href="/privacy">隱私權政策</Link>。</p>}<p className="checkout-hint">{settingsLoading?"正在確認店家營業狀態…":settingsError?"暫時無法確認營業資訊，請稍後重試。":!isOpenNow?"店家目前未開放線上接單，您可以先瀏覽菜單。":"預計備餐時間約 "+(storeSettings?.prep_time_minutes??20)+" 分鐘。送出後會建立待確認訂單；目前僅支援現場付款。"}</p></>}
       </aside>
     </div>
     {selectedProduct&&<ModifierDialog key={selectedProduct.id} item={selectedProduct} disabled={!isOpenNow||locked} onClose={()=>setSelectedProduct(null)} onAdd={selections=>{addConfigured(selectedProduct,selections);setSelectedProduct(null);setShowCart(true);}}/>}

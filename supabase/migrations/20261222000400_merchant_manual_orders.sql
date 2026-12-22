@@ -1,14 +1,50 @@
 -- 「店內加單」: staff key in an order taken by phone or at the counter, so the
 -- order screen and the daily sales summary cover all of the store's business.
 --
--- This migration only adds things: one column on orders and one new function.
--- create_public_order (online checkout) is not re-declared here.
+-- Adds one column on orders and the function create_merchant_order, and
+-- re-declares enforce_order_status_transition so such an order can be voided.
+-- create_public_order (online checkout) is not touched, and nothing is dropped.
+
+-- Needs the pickup and due time columns of 20261222000200_order_pickup_time.sql.
+do $$
+begin
+  if not exists (
+    select 1 from pg_attribute
+    where attrelid = 'public.orders'::regclass and attname = 'due_at' and not attisdropped
+  ) then
+    raise exception 'apply_20261222000200_order_pickup_time_first';
+  end if;
+end $$;
+
 alter table public.orders
   add column if not exists source text not null default 'online'
     check (source in ('online', 'phone', 'walk_in'));
 
 comment on column public.orders.source is
   'Where the order came from: online checkout, or keyed in by the store for a phone call / walk-in customer.';
+
+-- Same transitions as 20261109000600_checkout_order_hardening.sql, plus one: an
+-- order the store keyed in itself can be cancelled even when it is ready or
+-- completed, because it may have been a typing mistake. Online orders cannot.
+create or replace function public.enforce_order_status_transition()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.status = old.status then return new; end if;
+  if not (
+    (old.status = 'pending' and new.status in ('accepted','cancelled')) or
+    (old.status = 'accepted' and new.status in ('preparing','cancelled')) or
+    (old.status = 'preparing' and new.status in ('ready','cancelled')) or
+    (old.status = 'ready' and new.status = 'completed') or
+    (old.source <> 'online' and old.status in ('ready','completed') and new.status = 'cancelled')
+  ) then
+    raise exception 'invalid_order_status_transition' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
 
 -- Called by the server only (service_role), which passes the signed-in user as
 -- p_actor; membership is checked again here. Compared with create_public_order:

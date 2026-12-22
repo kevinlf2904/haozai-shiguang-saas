@@ -26,6 +26,10 @@ const transitions: Record<OrderStatus, OrderStatus[]> = {
   completed: [],
   cancelled: [],
 };
+// A mistyped 店內加單 may already be marked ready or completed; the store can still
+// void it. Same exception as enforce_order_status_transition in the database.
+const canVoid = (source: unknown, from: OrderStatus, to: OrderStatus) =>
+  typeof source === "string" && source !== "online" && (from === "ready" || from === "completed") && to === "cancelled";
 const ORDER_SELECT =
   "id,order_number,customer_name,customer_phone,fulfillment,table_label,note,status,payment_status,total,created_at,order_items(id,product_name,unit_price,quantity,line_total,order_item_options(group_name,option_name,price_delta))";
 type OrderRow = { id: string; status: string; created_at: string };
@@ -164,13 +168,14 @@ export async function PATCH(request: NextRequest) {
     return error("不支援的訂單狀態。", 400);
   }
 
-  const { data: current, error: readError } = await supabase
-    .from("orders").select("status").eq("id", body.orderId).maybeSingle();
+  const { data: current, error: readError } = await selectWithOptionalColumn(
+    columns => supabase.from("orders").select(columns).eq("id", body.orderId as string)
+      .returns<{ status: OrderStatus; source?: string }[]>().maybeSingle(), "source", "status");
   if (readError || !current) return error("找不到訂單或沒有查看權限。", 404);
 
-  const currentStatus = current.status as OrderStatus;
+  const currentStatus = current.status;
   const nextStatus = body.status as OrderStatus;
-  if (!transitions[currentStatus].includes(nextStatus)) {
+  if (!transitions[currentStatus].includes(nextStatus) && !canVoid(current.source, currentStatus, nextStatus)) {
     return error("此訂單目前不能進行這項狀態變更。", 409);
   }
 

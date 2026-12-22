@@ -33,6 +33,9 @@ const labels: Record<OrderStatus, string> = {
 };
 // Mirrors the API and database transition guard: cancelling is allowed until the food is ready.
 const cancellableStatuses: OrderStatus[] = ["pending", "accepted", "preparing"];
+// Orders the store keyed in itself can be voided later too, in case of a typing mistake.
+const canCancel = (order: MerchantOrder) => cancellableStatuses.includes(order.status)
+  || (Boolean(order.source) && order.source !== "online" && (order.status === "ready" || order.status === "completed"));
 const nextAction: Partial<Record<OrderStatus, { status: OrderStatus; label: string }>> = {
   pending: { status: "accepted", label: "接受訂單" },
   accepted: { status: "preparing", label: "開始製作" },
@@ -250,7 +253,7 @@ export default function MerchantOrdersPage() {
   function cancelOrder(order: MerchantOrder) {
     const message = order.status === "pending"
       ? `確定要拒絕訂單 #${order.order_number} 嗎？拒絕後無法復原。`
-      : `確定要取消訂單 #${order.order_number} 嗎？取消後無法復原，請記得通知顧客。`;
+      : `確定要取消訂單 #${order.order_number} 嗎？取消後無法復原，也不會算進營業額${order.source && order.source !== "online" ? "" : "，請記得通知顧客"}。`;
     if (!window.confirm(message)) return;
     void updateStatus(order, "cancelled");
   }
@@ -328,7 +331,7 @@ export default function MerchantOrdersPage() {
               <div className="merchant-order-actions">
                 {order.status !== "cancelled" && order.payment_status === "unpaid" && <button className="mark-paid" disabled={busyId === order.id} onClick={() => updatePayment(order, "paid")}>標記已付款</button>}
                 {order.payment_status === "paid" && <button className="undo-paid" disabled={busyId === order.id} onClick={() => updatePayment(order, "unpaid")}>改回未付款</button>}
-                {cancellableStatuses.includes(order.status) && <button className="reject-order" disabled={busyId === order.id} onClick={() => cancelOrder(order)}>{order.status === "pending" ? "拒絕" : "取消訂單"}</button>}
+                {canCancel(order) && <button className="reject-order" disabled={busyId === order.id} onClick={() => cancelOrder(order)}>{order.status === "pending" ? "拒絕" : cancellableStatuses.includes(order.status) ? "取消訂單" : "作廢"}</button>}
                 {action && <button className="advance-order" disabled={busyId === order.id} onClick={() => void updateStatus(order, action.status)}>{busyId === order.id ? "更新中…" : action.label}</button>}
               </div>
             </div>

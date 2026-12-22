@@ -36,14 +36,24 @@ async function authorizeDish(tenantId: unknown, productId: unknown) {
 
 type Authorized = { supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>; dish: { id: string; tenant_id: string; photo_path: string | null } };
 
-/** Points the dish at `path`, only if nobody changed its photo meanwhile. RLS applies. */
-async function setPhotoPath({ supabase, dish }: Authorized, path: string | null) {
+/**
+ * Points the dish at `path`, only if nobody changed its photo meanwhile. RLS applies.
+ * "unknown" means the answer was lost, so the dish may already use the new path.
+ */
+async function setPhotoPath({ supabase, dish }: Authorized, path: string | null): Promise<"saved" | "changed" | "unknown"> {
   const update = supabase.from("products").update({ photo_path: path }).eq("id", dish.id).eq("tenant_id", dish.tenant_id);
   const { data, error } = await (dish.photo_path === null ? update.is("photo_path", null) : update.eq("photo_path", dish.photo_path))
     .select("id").maybeSingle();
-  if (error) return fail("更新照片失敗，請稍後再試。", 503);
-  return data ? null : fail("這道菜的照片剛被別人改過，請重新整理後再試。", 409);
+  if (!error) return data ? "saved" : "changed";
+  const { data: current, error: readError } = await supabase.from("products").select("photo_path").eq("id", dish.id).maybeSingle();
+  if (readError || !current) return "unknown";
+  return current.photo_path === path ? "saved" : "changed";
 }
+
+const photoFailures = {
+  changed: () => fail("照片沒有更新成功，請重新整理後再試。", 409),
+  unknown: () => fail("還不確定照片有沒有更新，請重新整理看看。", 503),
+};
 
 /** A leftover file only takes a little space, so failing to delete one is logged, not reported. */
 async function removeFile(path: string | null) {
@@ -83,8 +93,9 @@ export async function POST(request: NextRequest) {
   }
   if (uploadFailed) return fail("照片上傳失敗，請稍後再試。", 503);
 
-  const problem = await setPhotoPath(authorized, path);
-  if (problem) { await removeFile(path); return problem; }
+  const outcome = await setPhotoPath(authorized, path);
+  if (outcome === "changed") await removeFile(path);
+  if (outcome !== "saved") return photoFailures[outcome]();
   await removeFile(dish.photo_path);
   return NextResponse.json({ photoUrl: photoUrl(process.env.NEXT_PUBLIC_SUPABASE_URL, path) }, { status: 201 });
 }
@@ -95,8 +106,8 @@ export async function DELETE(request: NextRequest) {
   const authorized = await authorizeDish(body?.tenantId, body?.productId);
   if (authorized.response) return authorized.response;
   if (authorized.dish.photo_path !== null) {
-    const problem = await setPhotoPath(authorized, null);
-    if (problem) return problem;
+    const outcome = await setPhotoPath(authorized, null);
+    if (outcome !== "saved") return photoFailures[outcome]();
     await removeFile(authorized.dish.photo_path);
   }
   return NextResponse.json({ photoUrl: null });

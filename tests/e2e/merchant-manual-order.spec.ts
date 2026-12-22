@@ -109,6 +109,13 @@ test("店家輸入電話訂單：暫停接單時也能加、直接已接單、�
   await expect(card.locator('a[href^="tel:"]')).toHaveCount(0);
   await expect(card.getByRole("button", { name: "開始製作" })).toBeVisible();
   await phoneScreenshot(page, "store-orders");
+
+  // A typing mistake can be voided even though it was completed, and leaves the totals.
+  page.once("dialog", dialog => void dialog.accept());
+  await page.locator(".merchant-order-card").filter({ hasText: "現場點餐" }).getByRole("button", { name: "作廢" }).click();
+  await expect(page.locator(".merchant-order-card").filter({ hasText: "現場點餐" }).locator(".order-status")).toHaveText("已取消");
+  expect((await stats()).revenue - before.revenue).toBe(total);
+
   await page.goto("/merchant/stats");
   await expect(page.getByTestId("stats-sources")).toContainText("店內加單");
   await phoneScreenshot(page, "store-stats");
@@ -127,5 +134,7 @@ test("店家輸入電話訂單：暫停接單時也能加、直接已接單、�
   // A member still cannot put this store's dish on another store's order.
   const { data: member } = await admin.from("memberships").select("user_id").eq("tenant_id", tenant!.id).eq("role", "owner").limit(1).single();
   expect((await admin.from("memberships").insert({ tenant_id: otherTenantId, user_id: member!.user_id, role: "staff" })).error).toBeNull();
-  expect((await attempt(otherTenantId)).status()).toBe(409);
+  const foreignDish = await attempt(otherTenantId);
+  expect(foreignDish.status()).toBe(409);
+  expect((await foreignDish.json()).error).toContain("停售");
 });

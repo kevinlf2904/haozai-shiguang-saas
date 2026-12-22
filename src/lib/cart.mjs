@@ -5,6 +5,9 @@
 // Only dishes, options and quantities are kept in the browser. Name, phone, table
 // and note are never saved.
 
+/** The database accepts at most this many of one line. */
+export const MAX_QUANTITY = 99;
+
 /** Unit price with the chosen options, or null when a choice no longer exists. */
 export function calculateConfiguredPrice(item, selections) {
   let total = item.price;
@@ -69,7 +72,7 @@ export function buildCartLine(item, selections, quantity = 1) {
 export function addToCart(cart, item, selections) {
   const line = buildCartLine(item, selections);
   if (!cart.some(current => current.key === line.key)) return [...cart, line];
-  return cart.map(current => current.key === line.key ? { ...line, quantity: current.quantity + 1 } : current);
+  return cart.map(current => current.key === line.key ? { ...line, quantity: Math.min(MAX_QUANTITY, current.quantity + 1) } : current);
 }
 
 /** Re-checks a cart after the menu was read again; dishes no longer on it drop out. */
@@ -98,7 +101,6 @@ export const CART_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 /** 「再點一次」 remembers the last order this long. */
 export const LAST_ORDER_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_LINES = 30;
-const MAX_QUANTITY = 99;
 
 /** The cart as text for localStorage. The dish name is only used to say what is gone. */
 export function serializeCart(cart, now = Date.now()) {

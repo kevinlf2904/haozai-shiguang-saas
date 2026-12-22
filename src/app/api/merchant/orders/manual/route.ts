@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     const refusal = refusals.find(([code]) => error.message.includes(code));
     if (refusal) return fail(refusal[1], refusal[2]);
     // Definitely not created, so the page may let the store edit and try again.
-    if (error.code === "PGRST202") return fail("店內加單還沒啟用（資料庫尚未更新），請稍後再試。", 409);
+    if (error.code === "PGRST202" || error.code === "42703") return fail("店內加單還沒啟用（資料庫尚未更新），請稍後再試。", 409);
     if (error.code === "22023") return fail("訂單資料不完整或格式有誤，請重新確認。", 400);
     console.error("merchant_order_create_failed", JSON.stringify({ code: error.code || null }));
     return fail("系統忙碌中，還不確定有沒有加進去。", 500);

@@ -16,6 +16,7 @@ export type CartLine = {
 export type SavedLine = { productId: string; name: string; unitPrice?: number; quantity: number; selections: CartSelection[] };
 export type RebuiltCart = { lines: CartLine[]; removed: string[]; soldOut: string[]; changed: string[]; repriced: boolean };
 
+export const MAX_QUANTITY: number;
 export const CART_MAX_AGE_MS: number;
 export const LAST_ORDER_MAX_AGE_MS: number;
 export function calculateConfiguredPrice(item: MenuItem, selections: CartSelection[]): number | null;
