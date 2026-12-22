@@ -37,23 +37,21 @@ test("今日售完的菜留在菜單上但不能加入，昨天的標記不影�
   expect(originalSettings).not.toBeNull();
   cleanup = { dishId: dish!.id, tenantId: tenant!.id, settings: originalSettings! };
 
-  {
-    // Keep the store open for this test regardless of the clock.
-    expect((await admin.from("store_settings")
-      .update({ is_accepting_orders: true, weekly_hours: {}, closed_dates: [] })
-      .eq("tenant_id", tenant!.id)).error).toBeNull();
+  // Keep the store open for this test regardless of the clock.
+  expect((await admin.from("store_settings")
+    .update({ is_accepting_orders: true, weekly_hours: {}, closed_dates: [] })
+    .eq("tenant_id", tenant!.id)).error).toBeNull();
 
-    expect((await admin.from("products").update({ sold_out_on: taipeiDate() }).eq("id", dish!.id)).error).toBeNull();
-    await page.goto("/store/laozhang");
-    await page.getByRole("button", { name: "湯麵類", exact: true }).click();
-    const card = page.locator(".menu-card", { hasText: "海鮮湯麵" });
-    await expect(card).toHaveCount(1);
-    await expect(card.getByText("今日售完")).toBeVisible();
-    await expect(page.getByRole("button", { name: "加入海鮮湯麵" })).toHaveCount(0);
+  expect((await admin.from("products").update({ sold_out_on: taipeiDate() }).eq("id", dish!.id)).error).toBeNull();
+  await page.goto("/store/laozhang");
+  await page.getByRole("button", { name: "湯麵類", exact: true }).click();
+  const card = page.locator(".menu-card", { hasText: "海鮮湯麵" });
+  await expect(card).toHaveCount(1);
+  await expect(card.getByText("今日售完")).toBeVisible();
+  await expect(page.getByRole("button", { name: "加入海鮮湯麵" })).toHaveCount(0);
 
-    expect((await admin.from("products").update({ sold_out_on: taipeiDate(-1) }).eq("id", dish!.id)).error).toBeNull();
-    await page.reload();
-    await page.getByRole("button", { name: "湯麵類", exact: true }).click();
-    await expect(page.getByRole("button", { name: "加入海鮮湯麵" })).toBeVisible();
-  }
+  expect((await admin.from("products").update({ sold_out_on: taipeiDate(-1) }).eq("id", dish!.id)).error).toBeNull();
+  await page.reload();
+  await page.getByRole("button", { name: "湯麵類", exact: true }).click();
+  await expect(page.getByRole("button", { name: "加入海鮮湯麵" })).toBeVisible();
 });
