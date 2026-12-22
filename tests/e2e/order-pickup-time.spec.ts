@@ -18,6 +18,7 @@ test.afterEach(async () => {
   expect((await admin.from("orders").delete().eq("tenant_id", tenantId)
     .in("customer_name", Object.values(customers))).error).toBeNull();
   expect((await admin.from("store_settings").update(settings).eq("tenant_id", tenantId)).error).toBeNull();
+  expect((await admin.from("products").update({ is_available: true }).eq("tenant_id", tenantId).eq("name", "白飯")).error).toBeNull();
 });
 
 test("外帶顧客選取餐時間 → 資料庫再檢查 → 查詢頁與接單頁顯示、依出餐順序排列", async ({ page, request }) => {
@@ -68,17 +69,29 @@ test("外帶顧客選取餐時間 → 資料庫再檢查 → 查詢頁與接單�
   await picker.selectOption({ label: chosenLabel });
   await page.getByLabel("稱呼").fill(customers.scheduled);
   await page.getByLabel("聯絡電話").fill("0966000001");
-  // The server creates the order but the answer is lost: the page asks for an
-  // unchanged retry, which returns the same order instead of a second one.
-  await page.route("**/api/orders", async route => { await route.fetch(); await route.abort(); }, { times: 1 });
+  // The server creates the order but the answer is lost: the page locks the form
+  // and repeats the same request, which returns that order instead of a second one.
+  const countOrders = async () => (await admin.from("orders").select("id", { count: "exact", head: true })
+    .eq("tenant_id", tenant!.id).eq("customer_name", customers.scheduled)).count;
+  let lostStatus = 0;
+  await page.route("**/api/orders", async route => {
+    lostStatus = (await route.fetch()).status();
+    await route.abort();
+  }, { times: 1 });
   await page.getByRole("button", { name: /送出訂單/ }).click();
   await expect(page.locator(".checkout-retry")).toBeVisible();
-  await page.getByRole("button", { name: /送出訂單/ }).click();
+  expect(lostStatus).toBe(201);
+  expect(await countOrders()).toBe(1);
+  await expect(picker).toBeDisabled();
+  // Even if the dish leaves the menu meanwhile, the repeat is not changed by it.
+  expect((await admin.from("products").update({ is_available: false }).eq("id", rice!.id)).error).toBeNull();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator(".cart-line")).toHaveCount(0);
+  await page.getByRole("button", { name: /確認這筆訂單/ }).click();
   await expect(page.getByText("訂單已建立")).toBeVisible();
   await expect(page.locator(".checkout-retry")).toHaveCount(0);
-  const { count } = await admin.from("orders").select("id", { count: "exact", head: true })
-    .eq("tenant_id", tenant!.id).eq("customer_name", customers.scheduled);
-  expect(count).toBe(1);
+  expect(await countOrders()).toBe(1);
+  expect((await admin.from("products").update({ is_available: true }).eq("id", rice!.id)).error).toBeNull();
   await expect(page.locator(".checkout-pickup")).toHaveText("取餐時間 " + chosenLabel);
 
   await page.getByRole("link", { name: /查看訂單進度/ }).click();

@@ -75,8 +75,11 @@ export default function StorefrontPage() {
   const [showCart, setShowCart] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState("");
-  // The last attempt ended without a clear answer, so its order may already exist.
-  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
+  // A checkout that ended without a clear answer (connection lost, 5xx): its order
+  // may already exist, so exactly the same request is sent again until it is known.
+  const [unconfirmed, setUnconfirmed] = useState<{ key: string; body: string } | null>(null);
+  // Nothing can be edited meanwhile; a changed order would become a second one.
+  const locked = submitting || unconfirmed !== null;
   const [checkoutError, setCheckoutError] = useState("");
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(null);
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
@@ -151,8 +154,7 @@ export default function StorefrontPage() {
   const isOpenNow = useMemo(() => isStoreOpenAt(storeSettings, new Date(clockNow)), [storeSettings, clockNow]);
 
   const pickupOptions = useMemo(() => pickupTimeOptions(storeSettings, new Date(clockNow)), [storeSettings, clockNow]);
-  // While an order may already exist, asking for another time would create a second one.
-  const pickupUnavailable = fulfillment === "takeaway" && pickupAt !== "" && !outcomeUnknown && !isPickupTimeAllowed(storeSettings, pickupAt, new Date(clockNow));
+  const pickupUnavailable = fulfillment === "takeaway" && pickupAt !== "" && !unconfirmed && !isPickupTimeAllowed(storeSettings, pickupAt, new Date(clockNow));
 
   const visibleItems = menuItems.filter(item => item.category_id === activeCategory);
   const activeCategoryName = categories.find(category => category.id === activeCategory)?.name || "";
@@ -165,14 +167,13 @@ export default function StorefrontPage() {
   const modalValid = Boolean(selectedProduct && selectionsAreValid(selectedProduct, modalSelections) && modalPrice !== null);
 
   function invalidateCheckoutAttempt() {
-    setOutcomeUnknown(false);
     if (!idempotencyKey) return;
     setIdempotencyKey("");
     window.sessionStorage.removeItem("haoshiguang_checkout_idempotency:" + params.slug);
   }
 
   function addConfigured(item: MenuItem, selections: CartSelection[]) {
-    if (item.sold_out_today) return;
+    if (locked || item.sold_out_today) return;
     const unitPrice = calculateConfiguredPrice(item, selections);
     if (unitPrice === null || !selectionsAreValid(item, selections)) return;
     invalidateCheckoutAttempt();
@@ -208,40 +209,43 @@ export default function StorefrontPage() {
 
   async function submitOrder() {
     setCheckoutError("");
+    // No checks here for a repeat: the database returns the existing order, or
+    // applies its own checks when there is none.
+    if (unconfirmed) return sendOrder(unconfirmed.key, unconfirmed.body);
+    if (settingsLoading || settingsError || !isOpenNow) return setCheckoutError("店家目前未開放線上接單，請稍後再試。");
     if (cart.length === 0) return setCheckoutError("請先選擇餐點。");
-    // While the previous outcome is unknown, an unchanged retry skips the checks
-    // below: the database returns the existing order, or refuses if there is none.
-    if (!outcomeUnknown && (settingsLoading || settingsError || !isOpenNow)) return setCheckoutError("店家目前未開放線上接單，請稍後再試。");
-    if (!outcomeUnknown && cart.some(line => line.soldOut)) return setCheckoutError("購物車裡有餐點今天已售完，請先移除再送出。");
-    if (!outcomeUnknown && cart.some(line => line.invalid || !selectionsAreValid(line.item, line.selections))) return setCheckoutError("購物車中的商品規格已變更，請重新選擇。");
+    if (cart.some(line => line.soldOut)) return setCheckoutError("購物車裡有餐點今天已售完，請先移除再送出。");
+    if (cart.some(line => line.invalid || !selectionsAreValid(line.item, line.selections))) return setCheckoutError("購物車中的商品規格已變更，請重新選擇。");
     if (!customerName.trim() || !customerPhone.trim()) return setCheckoutError("請填寫稱呼及聯絡電話。");
     if (fulfillment === "dine_in" && !tableLabel.trim()) return setCheckoutError("內用請填寫桌號。");
     // Checked against the current clock, not the 15-second tick used for display.
-    if (!outcomeUnknown && fulfillment === "takeaway" && pickupAt && !isPickupTimeAllowed(storeSettings, pickupAt)) {
+    if (fulfillment === "takeaway" && pickupAt && !isPickupTimeAllowed(storeSettings, pickupAt)) {
       setClockNow(Date.now());
       return setCheckoutError("這個取餐時間已無法選擇，請重新選擇取餐時間。");
     }
+    return sendOrder(idempotencyKey || crypto.randomUUID(), JSON.stringify({
+      storeSlug: params.slug, customerName, customerPhone, fulfillment, tableLabel, note,
+      ...(fulfillment === "takeaway" && pickupAt ? { pickupAt } : {}),
+      items: cart.map(line => ({
+        productId: line.item.id, quantity: line.quantity,
+        selections: line.selections.map(selection => ({ groupId: selection.groupId, optionIds: selection.optionIds })),
+      })),
+    }));
+  }
+
+  async function sendOrder(requestKey: string, body: string) {
     setSubmitting(true);
     let answered = false;
-    const requestKey = idempotencyKey || crypto.randomUUID();
     try {
-      if (!idempotencyKey) setIdempotencyKey(requestKey);
+      setIdempotencyKey(requestKey);
       window.sessionStorage.setItem("haoshiguang_checkout_idempotency:" + params.slug, requestKey);
       const response = await fetch("/api/orders", {
-        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": requestKey },
-        body: JSON.stringify({
-          storeSlug: params.slug, customerName, customerPhone, fulfillment, tableLabel, note,
-          ...(fulfillment === "takeaway" && pickupAt ? { pickupAt } : {}),
-          items: cart.map(line => ({
-            productId: line.item.id, quantity: line.quantity,
-            selections: line.selections.map(selection => ({ groupId: selection.groupId, optionIds: selection.optionIds })),
-          })),
-        }),
+        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": requestKey }, body,
       });
       const result = await response.json() as { order?: ConfirmedOrder; error?: string };
-      // 4xx means this attempt created no order; 5xx can follow an order that was created.
+      // 4xx means there is no such order; 5xx can follow an order that was created.
       answered = response.status >= 400 && response.status < 500;
-      if (answered) setOutcomeUnknown(false);
+      if (answered) setUnconfirmed(null);
       // 409 means the menu or hours changed (e.g. a dish just sold out): reload now
       // so the cart marks the affected line instead of waiting for the next poll.
       if (response.status === 409) void refreshStorefrontRef.current();
@@ -252,13 +256,11 @@ export default function StorefrontPage() {
         throw new Error("訂單已送出，但查詢連結資料異常，請聯絡店家確認。");
       }
       setConfirmedOrder({ ...result.order, total: confirmedTotal });
-      setCart([]); setIdempotencyKey(""); setPickupAt(""); setOutcomeUnknown(false);
+      setCart([]); setIdempotencyKey(""); setPickupAt(""); setUnconfirmed(null);
       answered = true;
       window.sessionStorage.removeItem("haoshiguang_checkout_idempotency:" + params.slug);
     } catch (error) {
-      // Editing the form mid-request drops the key; a retry would then be a new order.
-      const sameAttempt = window.sessionStorage.getItem("haoshiguang_checkout_idempotency:" + params.slug) === requestKey;
-      if (!answered && sameAttempt) setOutcomeUnknown(true);
+      if (!answered) setUnconfirmed({ key: requestKey, body });
       setCheckoutError(error instanceof Error ? error.message : "網路連線異常，請稍後再試。");
     } finally { setSubmitting(false); }
   }
@@ -276,24 +278,24 @@ export default function StorefrontPage() {
     <div className="store-layout">
       <section className="menu-section"><div className="section-heading"><div><span className="eyebrow">OUR MENU</span><h2>今天想吃點什麼？</h2></div><span className="menu-count">{menuItems.length} 道好味道</span></div>
         <nav className="category-tabs" aria-label="菜單分類">{categories.map(category=><button key={category.id} className={activeCategory===category.id?"active":""} onClick={()=>setActiveCategory(category.id)}>{category.name}</button>)}</nav>
-        <div className="menu-grid">{visibleItems.map(item=><article className={"menu-card"+(item.sold_out_today?" is-sold-out":"")} key={item.id}><div className="dish-art" aria-hidden="true"><span>{activeCategoryName==="小菜"?"🥢":activeCategoryName.includes("飯")?"🍚":"🍜"}</span></div><div className="dish-info"><div className="dish-title-row"><h3>{item.name}</h3><strong>{money(item.price)}</strong></div>{item.description?<p>{item.description}</p>:<p className="dish-subtle">店家每日新鮮製作</p>}{item.modifierGroups.length>0&&!item.sold_out_today&&<small className="modifier-hint">{item.modifierGroups.length} 組規格可選</small>}{item.sold_out_today?<span className="sold-out-badge" role="status">今日售完</span>:<button className="add-button" onClick={()=>add(item)} disabled={!isOpenNow||settingsLoading} aria-label={"加入"+item.name}>＋ {item.modifierGroups.length?"選規格":"加入"}</button>}</div></article>)}</div>
+        <div className="menu-grid">{visibleItems.map(item=><article className={"menu-card"+(item.sold_out_today?" is-sold-out":"")} key={item.id}><div className="dish-art" aria-hidden="true"><span>{activeCategoryName==="小菜"?"🥢":activeCategoryName.includes("飯")?"🍚":"🍜"}</span></div><div className="dish-info"><div className="dish-title-row"><h3>{item.name}</h3><strong>{money(item.price)}</strong></div>{item.description?<p>{item.description}</p>:<p className="dish-subtle">店家每日新鮮製作</p>}{item.modifierGroups.length>0&&!item.sold_out_today&&<small className="modifier-hint">{item.modifierGroups.length} 組規格可選</small>}{item.sold_out_today?<span className="sold-out-badge" role="status">今日售完</span>:<button className="add-button" onClick={()=>add(item)} disabled={!isOpenNow||settingsLoading||locked} aria-label={"加入"+item.name}>＋ {item.modifierGroups.length?"選規格":"加入"}</button>}</div></article>)}</div>
       </section>
       <aside className={"cart-panel "+(showCart?"cart-open":"")}><div className="cart-heading"><div><span className="eyebrow">YOUR ORDER</span><h2>訂單明細</h2></div><span className="cart-count">{count} 件</span></div>
-        {cart.length===0?<div className="empty-cart"><span>🥣</span><strong>購物車還是空的</strong><p>選幾道喜歡的餐點，開始今天的美味。</p></div>:<div className="cart-lines">{cart.map(line=><div className="cart-line" key={line.key}><div className="cart-line-main"><strong>{line.item.name}</strong><span>{money(line.unitPrice)} / 份</span>{selectionSummary(line.item,line.selections)&&<small>{selectionSummary(line.item,line.selections)}</small>}{line.soldOut?<small className="cart-invalid">今日已售完，請移除</small>:line.invalid&&<small className="cart-invalid">規格已更新，請重新選擇</small>}</div><div className="quantity-control"><button onClick={()=>changeQuantity(line.key,-1)} aria-label={"減少"+line.item.name}>−</button><b>{line.quantity}</b><button onClick={()=>changeQuantity(line.key,1)} disabled={line.soldOut} aria-label={"增加"+line.item.name}>＋</button></div></div>)}</div>}
-        <div className="cart-form"><label className="field-label">取餐方式</label><div className="fulfillment-switch"><button className={fulfillment==="takeaway"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("takeaway");}}>外帶</button><button className={fulfillment==="dine_in"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("dine_in");}}>內用</button></div>
+        {cart.length===0?<div className="empty-cart"><span>🥣</span><strong>購物車還是空的</strong><p>選幾道喜歡的餐點，開始今天的美味。</p></div>:<div className="cart-lines">{cart.map(line=><div className="cart-line" key={line.key}><div className="cart-line-main"><strong>{line.item.name}</strong><span>{money(line.unitPrice)} / 份</span>{selectionSummary(line.item,line.selections)&&<small>{selectionSummary(line.item,line.selections)}</small>}{unconfirmed?null:line.soldOut?<small className="cart-invalid">今日已售完，請移除</small>:line.invalid&&<small className="cart-invalid">規格已更新，請重新選擇</small>}</div><div className="quantity-control"><button onClick={()=>changeQuantity(line.key,-1)} disabled={locked} aria-label={"減少"+line.item.name}>−</button><b>{line.quantity}</b><button onClick={()=>changeQuantity(line.key,1)} disabled={line.soldOut||locked} aria-label={"增加"+line.item.name}>＋</button></div></div>)}</div>}
+        <fieldset className="cart-form" disabled={locked}><label className="field-label">取餐方式</label><div className="fulfillment-switch"><button className={fulfillment==="takeaway"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("takeaway");}}>外帶</button><button className={fulfillment==="dine_in"?"selected":""} onClick={()=>{invalidateCheckoutAttempt();setFulfillment("dine_in");}}>內用</button></div>
           {fulfillment==="dine_in"&&<label className="field-label">桌號<input value={tableLabel} onChange={e=>{invalidateCheckoutAttempt();setTableLabel(e.target.value);}} placeholder="請輸入桌號"/></label>}
           {fulfillment==="takeaway"&&(pickupOptions.length>0||pickupAt!=="")&&<label className="field-label">取餐時間<select value={pickupAt} aria-invalid={pickupUnavailable} onChange={e=>{invalidateCheckoutAttempt();setCheckoutError("");setPickupAt(e.target.value);}}><option value="">盡快（約 {storeSettings?.prep_time_minutes??20} 分鐘）</option>{pickupAt!==""&&!pickupOptions.some(option=>option.value===pickupAt)&&<option value={pickupAt}>{formatPickupTime(pickupAt)}{pickupUnavailable?"（已無法選擇）":""}</option>}{pickupOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>{pickupUnavailable&&<small className="cart-invalid">這個時間已無法選擇，請重新選擇</small>}</label>}
           <label className="field-label">稱呼<input value={customerName} onChange={e=>{invalidateCheckoutAttempt();setCustomerName(e.target.value);}} placeholder="怎麼稱呼您？"/></label>
           <label className="field-label">聯絡電話<input value={customerPhone} onChange={e=>{invalidateCheckoutAttempt();setCustomerPhone(e.target.value);}} inputMode="tel" placeholder="方便店家聯絡"/></label>
           <label className="field-label">備註（選填）<textarea value={note} onChange={e=>{invalidateCheckoutAttempt();setNote(e.target.value);}} placeholder="例如：不要香菜、餐具不用..." rows={2}/></label>
-        </div>
+        </fieldset>
         <div className="cart-total"><span>商品小計</span><strong>{money(subtotal)}</strong></div>
-        {confirmedOrder?<div className="checkout-result" role="status"><strong>訂單已建立</strong><b>訂單編號 #{confirmedOrder.order_number}</b><span>應付金額 {money(confirmedOrder.total)}</span>{confirmedOrder.requested_pickup_at&&<p className="checkout-pickup">取餐時間 {formatPickupTime(confirmedOrder.requested_pickup_at)}</p>}<small>目前僅支援現場付款。請使用下方專屬連結查看訂單進度。</small><Link className="track-order-link" href={"/order/"+confirmedOrder.tracking_token}>查看訂單進度 →</Link><button onClick={()=>setConfirmedOrder(null)}>繼續點餐</button></div>:<><button className="checkout-button" onClick={submitOrder} disabled={submitting||cart.length===0||(!outcomeUnknown&&(settingsLoading||settingsError||!isOpenNow||cart.some(line=>line.invalid)))}>{submitting?"正在送出…":"送出訂單"} <span>→</span></button>{checkoutError&&<p className="checkout-error" role="alert">{checkoutError}</p>}{outcomeUnknown&&!submitting&&<p className="checkout-retry" role="status">這筆訂單可能已經送出。請先不要更改內容，直接再按一次「送出訂單」確認，不會重複下單。</p>}{!LEGAL_PAGES_DRAFT&&<p className="checkout-consent">送出訂單即表示您同意<Link href="/terms">服務條款</Link>，並已閱讀<Link href="/privacy">隱私權政策</Link>。</p>}<p className="checkout-hint">{settingsLoading?"正在確認店家營業狀態…":settingsError?"暫時無法確認營業資訊，請稍後重試。":!isOpenNow?"店家目前未開放線上接單，您可以先瀏覽菜單。":"預計備餐時間約 "+(storeSettings?.prep_time_minutes??20)+" 分鐘。送出後會建立待確認訂單；目前僅支援現場付款。"}</p></>}
+        {confirmedOrder?<div className="checkout-result" role="status"><strong>訂單已建立</strong><b>訂單編號 #{confirmedOrder.order_number}</b><span>應付金額 {money(confirmedOrder.total)}</span>{confirmedOrder.requested_pickup_at&&<p className="checkout-pickup">取餐時間 {formatPickupTime(confirmedOrder.requested_pickup_at)}</p>}<small>目前僅支援現場付款。請使用下方專屬連結查看訂單進度。</small><Link className="track-order-link" href={"/order/"+confirmedOrder.tracking_token}>查看訂單進度 →</Link><button onClick={()=>setConfirmedOrder(null)}>繼續點餐</button></div>:<><button className="checkout-button" onClick={submitOrder} disabled={submitting||(!unconfirmed&&(settingsLoading||settingsError||!isOpenNow||cart.length===0||cart.some(line=>line.invalid)))}>{submitting?"正在送出…":unconfirmed?"確認這筆訂單":"送出訂單"} <span>→</span></button>{checkoutError&&<p className="checkout-error" role="alert">{checkoutError}</p>}{unconfirmed&&!submitting&&<p className="checkout-retry" role="status">這筆訂單可能已經送出。請按「確認這筆訂單」，不會重複下單；若一直無法確認，請直接聯絡店家。</p>}{!LEGAL_PAGES_DRAFT&&<p className="checkout-consent">送出訂單即表示您同意<Link href="/terms">服務條款</Link>，並已閱讀<Link href="/privacy">隱私權政策</Link>。</p>}<p className="checkout-hint">{settingsLoading?"正在確認店家營業狀態…":settingsError?"暫時無法確認營業資訊，請稍後重試。":!isOpenNow?"店家目前未開放線上接單，您可以先瀏覽菜單。":"預計備餐時間約 "+(storeSettings?.prep_time_minutes??20)+" 分鐘。送出後會建立待確認訂單；目前僅支援現場付款。"}</p></>}
       </aside>
     </div>
     {selectedProduct&&<div className="modifier-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setSelectedProduct(null);}}><section className="modifier-modal" role="dialog" aria-modal="true" aria-labelledby="modifier-modal-title"><header><div><span className="eyebrow">CUSTOMIZE YOUR ORDER</span><h2 id="modifier-modal-title">{selectedProduct.name}</h2><p>基本價格 {money(selectedProduct.price)}</p></div><button type="button" aria-label="關閉規格選擇" onClick={()=>setSelectedProduct(null)}>×</button></header>
       <div className="modifier-modal-groups">{selectedProduct.modifierGroups.map(group=>{const chosen=selectedOptions[group.id]||[];return <fieldset key={group.id}><legend>{group.name}<small>{group.is_required?"必選":"選填"} · {group.selection_type==="single"?"單選":"最多 "+group.max_selections+" 項"}</small></legend>{group.selection_type==="single"&&!group.is_required&&<label><input type="radio" name={"modifier-"+group.id} checked={chosen.length===0} onChange={()=>setSelectedOptions(current=>({...current,[group.id]:[]}))}/><span>不選擇</span><strong>不加價</strong></label>}{group.options.map(option=><label key={option.id}><input type={group.selection_type==="single"?"radio":"checkbox"} name={"modifier-"+group.id} checked={chosen.includes(option.id)} onChange={()=>toggleOption(group,option.id)}/><span>{option.name}</span><strong>{deltaMoney(option.price_delta)}</strong></label>)}</fieldset>;})}</div>
-      <footer><div><span>單份金額</span><strong>{modalPrice===null?"—":money(modalPrice)}</strong></div><button disabled={!modalValid||!isOpenNow||Boolean(selectedProduct.sold_out_today)} onClick={()=>{addConfigured(selectedProduct,modalSelections);setSelectedProduct(null);setShowCart(true);}}>{selectedProduct.sold_out_today?"今日售完":"加入購物車"}</button></footer>
+      <footer><div><span>單份金額</span><strong>{modalPrice===null?"—":money(modalPrice)}</strong></div><button disabled={!modalValid||!isOpenNow||locked||Boolean(selectedProduct.sold_out_today)} onClick={()=>{addConfigured(selectedProduct,modalSelections);setSelectedProduct(null);setShowCart(true);}}>{selectedProduct.sold_out_today?"今日售完":"加入購物車"}</button></footer>
     </section></div>}
     <footer className="store-footer"><strong>好在有食光</strong><span>讓每一餐，都剛剛好。</span><small>線上點餐，到店現場付款。</small><nav className="legal-links" aria-label="法律資訊"><Link href="/terms">服務條款</Link><Link href="/privacy">隱私權政策</Link></nav></footer>
   </main>;
