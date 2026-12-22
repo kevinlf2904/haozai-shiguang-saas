@@ -60,6 +60,12 @@ Migration 位於 `supabase/migrations/`，依檔名時間順序執行。新增 s
 
 `supabase/config.toml` 的 project id 是隔離本機測試設定，不代表已建立 hosted Supabase 專案。Repository 目前沒有 hosted migration 執行證據。
 
+## 今日售完與暫停接單
+
+- **今日售完**：商品管理的「今日售完」把 `products.sold_out_on` 設成台北時間的今天。菜仍顯示在顧客菜單（標示今日售完、不能加入），資料庫 trigger `private.reject_sold_out_order_items` 會擋下結帳；過了台北時間午夜自動恢復，不需要排程。「設為停售」（`is_available = false`）仍是下架，直到手動恢復。
+- **停止接單**：營業時間外、公休日由 `create_public_order` 依台北時間自動拒單。接單頁上方可一鍵暫停／恢復（`PATCH /api/merchant/settings` 只改 `is_accepting_orders`）。
+- Migration `20261222000100_product_sold_out_today.sql` 未套用前，程式會自動退回舊欄位，菜單照常運作，只是不顯示「今日售完」按鈕。
+
 ## 資料保留排程
 
 - **Netlify（Pilot NT$0 方案）**：`netlify/functions/order-retention.mjs` 設定為 Netlify Scheduled Function，於每日 03:17 UTC（台灣時間 11:17）執行共用清理邏輯（僅於 Production published deploy 自動觸發）。

@@ -9,8 +9,8 @@ import { StoreReviewNotice } from "../store-review-notice";
 
 type Membership = { tenant_id: string; role: "owner" | "manager" | "staff"; tenants: { id: string; name: string; slug: string } | null };
 type Category = { id: string; name: string; sort_order: number; is_active: boolean };
-type Product = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number };
-type Catalog = { memberships: Membership[]; categories: Category[]; products: Product[]; canManage: boolean };
+type Product = { id: string; category_id: string; name: string; description: string; price: number; is_available: boolean; sort_order: number; sold_out_today?: boolean };
+type Catalog = { memberships: Membership[]; categories: Category[]; products: Product[]; canManage: boolean; soldOutSupported?: boolean };
 
 const money = (value: number) => new Intl.NumberFormat("zh-TW", { style: "currency", currency: "TWD", maximumFractionDigits: 0 }).format(value);
 
@@ -21,6 +21,7 @@ export default function MerchantProductsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [canManage, setCanManage] = useState(false);
+  const [soldOutSupported, setSoldOutSupported] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -59,6 +60,7 @@ export default function MerchantProductsPage() {
       setCategories(result.categories || []);
       setProducts(result.products || []);
       setCanManage(Boolean(result.canManage));
+      setSoldOutSupported(Boolean(result.soldOutSupported));
       setNewCategoryId(current => current || result.categories?.find(category => category.is_active)?.id || "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "載入商品資料時發生錯誤。");
@@ -114,6 +116,11 @@ export default function MerchantProductsPage() {
     await save({ kind: "product", id: product.id, isAvailable: !product.is_available }, product.is_available ? "商品已停售。" : "商品已恢復販售。");
   }
 
+  async function toggleSoldOut(product: Product) {
+    await save({ kind: "product", id: product.id, soldOutToday: !product.sold_out_today },
+      product.sold_out_today ? `「${product.name}」已恢復，客人可以點了。` : `「${product.name}」已設為今日售完，明天會自動恢復。`);
+  }
+
   async function toggleCategory(category: Category) {
     await save({ kind: "category", id: category.id, isActive: !category.is_active }, category.is_active ? "分類已停用。" : "分類已啟用。");
   }
@@ -130,7 +137,7 @@ export default function MerchantProductsPage() {
     </header>
     <StoreReviewNotice />
     <section className="merchant-products-intro">
-      <div><span className="merchant-products-kicker">MENU MANAGEMENT</span><h1>商品管理</h1><p>管理店內分類、商品價格與販售狀態。</p></div>
+      <div><span className="merchant-products-kicker">MENU MANAGEMENT</span><h1>商品管理</h1><p>管理店內分類、商品價格與販售狀態。「今日售完」只到今天晚上 12 點，明天會自動恢復；「設為停售」會讓商品從菜單下架，直到你手動恢復。</p></div>
       {memberships.length > 1 && <label className="store-picker">目前店家<select value={tenantId} onChange={event => { setTenantId(event.target.value); void load(event.target.value); }}><option value="">選擇店家</option>{memberships.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}</select></label>}
     </section>
     {selectedStore && <p className="current-store">目前管理：{selectedStore.name}（{selectedStore.slug}）</p>}
@@ -172,8 +179,8 @@ export default function MerchantProductsPage() {
               <div className="product-edit-actions"><button type="submit" disabled={saving}>儲存修改</button><button type="button" className="cancel-edit" onClick={() => setEditingId("")}>取消</button></div>
             </form> : <>
               <div><strong>{product.name}</strong><span>{categories.find(category => category.id === product.category_id)?.name || "未分類"}</span>{product.description && <p>{product.description}</p>}</div>
-              <div className="merchant-product-price">{money(product.price)}<span className={product.is_available ? "available" : "unavailable"}>{product.is_available ? "販售中" : "已停售"}</span></div>
-              <div className="product-card-actions"><button className="edit-product" disabled={saving} onClick={() => beginEdit(product)}>編輯</button><button className={product.is_available ? "stop-selling" : "start-selling"} disabled={saving} onClick={() => void toggleAvailability(product)}>{product.is_available ? "設為停售" : "恢復販售"}</button></div>
+              <div className="merchant-product-price">{money(product.price)}<span className={!product.is_available ? "unavailable" : product.sold_out_today ? "sold-out-today" : "available"}>{!product.is_available ? "已停售" : product.sold_out_today ? "今日售完" : "販售中"}</span></div>
+              <div className="product-card-actions"><button className="edit-product" disabled={saving} onClick={() => beginEdit(product)}>編輯</button>{soldOutSupported && product.is_available && <button className={product.sold_out_today ? "clear-sold-out" : "mark-sold-out"} disabled={saving} onClick={() => void toggleSoldOut(product)}>{product.sold_out_today ? "取消售完" : "今日售完"}</button>}<button className={product.is_available ? "stop-selling" : "start-selling"} disabled={saving} onClick={() => void toggleAvailability(product)}>{product.is_available ? "設為停售" : "恢復販售"}</button></div>
             </>}
           </article>)}</div> : <div className="products-empty">這個分類目前沒有商品。</div>}
         </section>

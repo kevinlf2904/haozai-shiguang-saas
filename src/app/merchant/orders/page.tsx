@@ -10,6 +10,7 @@ import {
   type MerchantOrdersScope,
 } from "@/lib/polling-policy.mjs";
 import PushSetup from "./push-setup";
+import OrderIntakeControl from "./order-intake-control";
 import "./orders.css";
 import { StoreReviewNotice } from "../store-review-notice";
 
@@ -251,6 +252,7 @@ export default function MerchantOrdersPage() {
       <div><span className="merchant-orders-kicker">ORDER MANAGEMENT</span><h1>訂單管理</h1><p>即時查看顧客訂單，並更新備餐進度。</p></div>
       <div className="pending-counter"><strong>{pendingCount}</strong><span>筆待接單</span></div>
     </section>
+    <OrderIntakeControl />
     <section className="order-alert-toolbar" aria-label="新訂單提醒設定">
       <div className="order-refresh-status"><span className="order-live-dot" />每 30 秒自動更新 · 僅於此頁可見時檢查（{scope === "active" ? "進行中與近 24 小時" : "近 100 筆歷史訂單"}）</div>
       <div className="order-toolbar-actions">
