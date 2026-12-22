@@ -9,7 +9,7 @@ import { tableLabelFromSearch } from "@/lib/store-qr.mjs";
 import { isStoreOpenAt } from "@/lib/store-hours.mjs";
 import { formatPickupTime, isPickupTimeAllowed, pickupTimeOptions } from "@/lib/pickup-time.mjs";
 import {
-  addToCart, CART_MAX_AGE_MS, LAST_ORDER_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, rebuildCart, rebuildNotice, refreshCart,
+  addToCart, CART_MAX_AGE_MS, LAST_ORDER_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, pruneSavedCart, rebuildCart, rebuildNotice, refreshCart,
   selectionsAreValid, selectionSummary, serializeCart, type CartLine, type CartSelection, type MenuItem, type ModifierGroup, type SavedLine,
 } from "@/lib/cart.mjs";
 import { readStored, writeStored } from "@/lib/browser-storage";
@@ -84,11 +84,13 @@ export default function StorefrontPage() {
   // The page was closed or reloaded while an order was being sent: it may exist.
   const [interrupted, setInterrupted] = useState(false);
   const cartPanelRef = useRef<HTMLElement>(null);
-  // Set when the customer changes the cart, as opposed to a menu refresh.
-  const cartChanged = useRef(false);
+  // The saved cart as this tab last wrote or read it; anything else came from another tab.
+  const savedCartText = useRef<string | null>(null);
   const lockedRef = useRef(false);
+  const waitingRef = useRef(false);
   const menuRef = useRef<MenuItem[]>([]);
   lockedRef.current = locked;
+  waitingRef.current = unconfirmed !== null && !submitting;
   menuRef.current = menuItems;
   const refreshStorefrontRef = useRef<() => Promise<void>>(async () => {});
 
@@ -107,27 +109,35 @@ export default function StorefrontPage() {
     setInterrupted(hasUnansweredOrder(params.slug));
   }, [params.slug]);
 
-  // Keep the chosen dishes through a reload. Name, phone, table and note are not saved.
-  // Only the customer's own changes are written, so an older tab refreshing its
-  // menu never overwrites the cart of the tab in use.
-  useEffect(() => {
-    if (!cartRestored || !cartChanged.current) return;
-    cartChanged.current = false;
-    writeStored(savedCartKey(params.slug), cart.length ? serializeCart(cart) : null);
-  }, [cart, cartRestored, params.slug]);
-
   // Another tab of this store (scanning the table code again opens one) changed the
   // cart or is sending an order: follow it instead of ordering the same food twice.
   useEffect(() => {
-    const followOtherTab = (event: StorageEvent) => {
-      if (event.key === sendingKey(params.slug)) setInterrupted(hasUnansweredOrder(params.slug));
-      if (event.key !== savedCartKey(params.slug) || lockedRef.current || !menuRef.current.length) return;
+    const cartKey = savedCartKey(params.slug);
+    const followOtherTab = (event: Event) => {
+      const settledElsewhere = event instanceof StorageEvent && event.key === sendingKey(params.slug) && event.newValue === null;
+      if (lockedRef.current) {
+        // The order this tab was still asking about has been settled in the other tab.
+        if (!waitingRef.current || !settledElsewhere) return;
+        setUnconfirmed(null);
+        setCheckoutError("");
+      }
+      setInterrupted(hasUnansweredOrder(params.slug));
+      const text = readStored(cartKey);
+      if (text === savedCartText.current || !menuRef.current.length) return;
+      savedCartText.current = text;
       setIdempotencyKey("");
       writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
-      setCart(rebuildCart(parseSavedCart(event.newValue, CART_MAX_AGE_MS), menuRef.current).lines);
+      setCart(rebuildCart(parseSavedCart(text, CART_MAX_AGE_MS), menuRef.current).lines);
     };
     window.addEventListener("storage", followOtherTab);
-    return () => window.removeEventListener("storage", followOtherTab);
+    // A phone may not deliver storage events to a tab that was in the background.
+    window.addEventListener("focus", followOtherTab);
+    document.addEventListener("visibilitychange", followOtherTab);
+    return () => {
+      window.removeEventListener("storage", followOtherTab);
+      window.removeEventListener("focus", followOtherTab);
+      document.removeEventListener("visibilitychange", followOtherTab);
+    };
   }, [params.slug]);
 
   // A table's printed QR Code opens this page with ?table=…: start as a dine-in order for it.
@@ -163,14 +173,22 @@ export default function StorefrontPage() {
         // Keep an open options dialog in step with the latest menu (e.g. a dish just sold out).
         setSelectedProduct(current => current ? nextProducts.find(product => product.id === current.id) ?? null : null);
         setActiveCategory(current => nextCategories.some(category => category.id === current) ? current : nextCategories[0]?.id || "");
+        const cartKey = savedCartKey(params.slug);
+        const text = readStored(cartKey);
         if (restored) {
           setCart(current => refreshCart(current, nextProducts));
+          const pruned = pruneSavedCart(text, nextProducts);
+          if (text === savedCartText.current && pruned !== text) {
+            writeStored(cartKey, pruned);
+            savedCartText.current = readStored(cartKey);
+          }
         } else {
           restored = true;
-          const saved = rebuildCart(parseSavedCart(readStored(savedCartKey(params.slug)), CART_MAX_AGE_MS), nextProducts);
+          const saved = rebuildCart(parseSavedCart(text, CART_MAX_AGE_MS), nextProducts);
           const notice = rebuildNotice(saved);
           // Once told, the customer is not told again after the next reload.
-          cartChanged.current = notice !== "";
+          if (notice) writeStored(cartKey, saved.lines.length ? serializeCart(saved.lines) : null);
+          savedCartText.current = readStored(cartKey);
           setCart(saved.lines);
           setCartNotice(notice);
           setRestoredSlug(params.slug);
@@ -214,19 +232,28 @@ export default function StorefrontPage() {
     writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
   }
 
+  /**
+   * The customer's own change: shown, and kept through a reload. Name, phone, table
+   * and note are never saved. Written here rather than in an effect, so it also
+   * happens when the customer has already left the page.
+   */
+  function changeCart(lines: CartLine[]) {
+    setCart(lines);
+    writeStored(savedCartKey(params.slug), lines.length ? serializeCart(lines) : null);
+    savedCartText.current = readStored(savedCartKey(params.slug));
+  }
+
   function addConfigured(item: MenuItem, selections: CartSelection[]) {
     if (locked || item.sold_out_today) return;
     if (!selectionsAreValid(item, selections)) return;
     invalidateCheckoutAttempt();
-    cartChanged.current = true;
-    setCart(current => addToCart(current, item, selections));
+    changeCart(addToCart(cart, item, selections));
   }
 
   function orderAgain() {
     if (locked) return;
     invalidateCheckoutAttempt();
-    cartChanged.current = true;
-    setCart(reorder.lines);
+    changeCart(reorder.lines);
     const notice = rebuildNotice(reorder, { onlyOrderable: true });
     setCartNotice(notice);
     setShowCart(true);
@@ -249,15 +276,15 @@ export default function StorefrontPage() {
     setInterrupted(false);
     if (!orderExists) return;
     // These dishes are already ordered: empty the cart so they are not sent again.
-    if (cart.length) rememberLastOrder(cart);
-    cartChanged.current = true;
-    setCart([]);
+    // The saved text also covers a menu that has not loaded yet.
+    const ordered = readStored(savedCartKey(params.slug));
+    if (parseSavedCart(ordered, CART_MAX_AGE_MS).length) rememberLastOrder(ordered);
+    changeCart([]);
     setCartNotice("");
   }
 
   /** Dishes and options only, for 「再點一次」 on this device. */
-  function rememberLastOrder(lines: CartLine[]) {
-    const text = serializeCart(lines);
+  function rememberLastOrder(text: string | null) {
     writeStored(lastOrderKey(params.slug), text);
     setLastOrder(parseSavedCart(text, LAST_ORDER_MAX_AGE_MS));
   }
@@ -307,8 +334,10 @@ export default function StorefrontPage() {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": requestKey }, body,
       }).catch(() => { throw new Error("網路連線異常，請稍後再試。"); });
       const result = await response.json().catch(() => ({})) as { order?: ConfirmedOrder; error?: string };
-      // 4xx means there is no such order; 5xx can follow an order that was created.
-      answered = response.status >= 400 && response.status < 500;
+      // A 4xx from our API means there is no such order; 5xx can follow an order that
+      // was created. A 4xx from the hosting layer (no message of ours) says nothing.
+      answered = response.status >= 400 && response.status < 500 && typeof result.error === "string"
+        && ![401, 403, 408].includes(response.status);
       if (answered) { setUnconfirmed(null); writeStored(sendingKey(params.slug), null); }
       // 409 means the menu or hours changed (e.g. a dish just sold out): reload now
       // so the cart marks the affected line instead of waiting for the next poll.
@@ -320,11 +349,10 @@ export default function StorefrontPage() {
         throw new Error("訂單已送出，但查詢連結資料異常，請聯絡店家確認。");
       }
       setConfirmedOrder({ ...result.order, total: confirmedTotal });
-      cartChanged.current = true;
-      setCart([]); setIdempotencyKey(""); setPickupAt(""); setUnconfirmed(null); setCartNotice("");
+      changeCart([]); setIdempotencyKey(""); setPickupAt(""); setUnconfirmed(null); setCartNotice("");
       answered = true;
       writeStored(sendingKey(params.slug), null);
-      rememberLastOrder(sentCart);
+      rememberLastOrder(serializeCart(sentCart));
       writeStored(idempotencyStorageKey(params.slug), null, "sessionStorage");
     } catch (error) {
       if (!answered) setUnconfirmed({ key: requestKey, body, cart: sentCart });
@@ -334,8 +362,7 @@ export default function StorefrontPage() {
 
   function changeQuantity(key: string, delta: number) {
     invalidateCheckoutAttempt();
-    cartChanged.current = true;
-    setCart(current => current.map(line => line.key === key ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + delta) } : line).filter(line => line.quantity > 0));
+    changeCart(cart.map(line => line.key === key ? { ...line, quantity: Math.min(MAX_QUANTITY, line.quantity + delta) } : line).filter(line => line.quantity > 0));
   }
 
   if (settingsError && !tenant) return <main className="order-shell"><section className="store-option-note"><strong>店家資訊暫時無法讀取</strong><span>請稍後重新整理頁面。</span></section></main>;

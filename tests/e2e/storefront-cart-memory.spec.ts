@@ -141,11 +141,28 @@ test("送單途中重新整理：先提醒可能已成立；選有成立會清�
   await expect(page.locator(".cart-line")).toHaveCount(1);
   await expect(page.getByRole("button", { name: /送出訂單/ })).toBeEnabled();
 
+  // A dish that leaves the menu while the page is open must not return by itself later.
+  await change("白飯", { is_available: false });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator(".cart-line")).toHaveCount(0);
+  await change("白飯", { is_available: true });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "飯類", exact: true })).toBeVisible();
+  await expect(page.locator(".cart-line")).toHaveCount(0);
+  await add(page, "飯類", "白飯");
+
   // This one did.
   await page.route("**/api/orders", async route => { await route.fetch(); await route.abort(); }, { times: 1 });
   await interrupt();
+  // Answered while the menu is still loading: the ordered dishes must not come back.
+  let showMenu = () => {};
+  const menuHeld = new Promise<void>(resolve => { showMenu = resolve; });
+  await page.route("**/api/store-settings*", async route => { await menuHeld; await route.continue(); }, { times: 1 });
+  await page.reload();
   await page.getByRole("button", { name: /訂單有成立/ }).click();
   await expect(warning).toHaveCount(0);
+  showMenu();
+  await expect(page.getByRole("button", { name: "飯類", exact: true })).toBeVisible();
   await expect(page.locator(".cart-line")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "再點一次" })).toContainText("白飯 ×1");
   await page.reload();
@@ -179,7 +196,11 @@ test("同一支手機開兩個分頁：購物車同步，舊分頁不會蓋掉�
   // The other tab must not send the same food while the result is unknown.
   await expect(page.locator(".checkout-interrupted")).toBeVisible();
   await expect(page.getByRole("button", { name: /送出訂單/ })).toBeDisabled();
-  await second.getByRole("button", { name: /確認這筆訂單/ }).click();
+  // Settled in the first tab: the second one stops asking about the old order.
+  await page.getByRole("button", { name: /沒有成立/ }).click();
+  await expect(second.locator(".checkout-retry")).toHaveCount(0);
+  await expect(second.getByRole("button", { name: /送出訂單/ })).toBeEnabled();
+  await second.getByRole("button", { name: /送出訂單/ }).click();
   await expect(second.getByText("訂單已建立")).toBeVisible();
   await expect(page.locator(".checkout-interrupted")).toHaveCount(0);
   await expect(page.locator(".cart-line")).toHaveCount(0);

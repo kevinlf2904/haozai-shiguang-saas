@@ -41,6 +41,7 @@ export default function NewMerchantOrderPage() {
   const [selected, setSelected] = useState<MenuItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [menuError, setMenuError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   // A send without a clear answer: the order may exist, so the same request is
   // repeated unchanged until it is known. Nothing can be edited meanwhile.
@@ -83,11 +84,12 @@ export default function NewMerchantOrderPage() {
       const items: MenuItem[] = result.products.map(product => ({ ...product, modifierGroups: result.modifierGroupsByProduct?.[product.id] || [] }));
       const categories = result.categories || [];
       setMenu({ categories, items });
+      setMenuError("");
       setCategory(current => categories.some(item => item.id === current) ? current : categories[0]?.id || "");
       setCart(current => refreshCart(current, items));
       setSelected(current => current ? items.find(item => item.id === current.id) ?? null : null);
     } catch (cause) {
-      if (requestId === latestMenuRequest.current) setError(cause instanceof Error ? cause.message : "無法讀取菜單，請稍後再試。");
+      if (requestId === latestMenuRequest.current) setMenuError(cause instanceof Error ? cause.message : "無法讀取菜單，請稍後再試。");
     } finally {
       if (requestId === latestMenuRequest.current) setLoading(false);
     }
@@ -111,7 +113,7 @@ export default function NewMerchantOrderPage() {
   const blocked = cart.some(line => line.invalid);
 
   function chooseStore(next: string) {
-    setTenantId(next); setMenu(null); setCart([]); setError("");
+    setTenantId(next); setMenu(null); setCart([]); setError(""); setMenuError("");
   }
 
   function update(change: Partial<typeof emptyForm>) {
@@ -177,7 +179,7 @@ export default function NewMerchantOrderPage() {
       {stores.length > 1 && <label className="new-order-store">加到哪一家店<select value={tenantId} disabled={locked} onChange={event => chooseStore(event.target.value)}>{stores.map(item => item.tenants && <option key={item.tenant_id} value={item.tenant_id}>{item.tenants.name}</option>)}</select></label>}
     </section>
     {created && <div className="new-order-created" role="status"><strong>已加單 #{created.order_number}，共 {money(created.total)}</strong><Link href="/merchant/orders">回訂單管理</Link></div>}
-    {!menu ? <div className="orders-empty">{loading ? "正在載入菜單…" : <><strong>{error || "目前帳號尚未加入任何店家。"}</strong><button type="button" className="new-order-retry" onClick={() => void (slug ? loadMenu() : loadStores())}>重試</button></>}</div> :
+    {!menu ? <div className="orders-empty">{loading ? "正在載入菜單…" : <><strong>{menuError || error || "目前帳號尚未加入任何店家。"}</strong><button type="button" className="new-order-retry" onClick={() => void (slug ? loadMenu() : loadStores())}>重試</button></>}</div> :
       <div className="new-order-layout">
         <section aria-label="選擇餐點">
           <nav className="order-filters" aria-label="菜單分類">{menu.categories.map(item => <button key={item.id} type="button" className={item.id === category ? "active" : ""} onClick={() => setCategory(item.id)}>{item.name}</button>)}</nav>
@@ -204,6 +206,7 @@ export default function NewMerchantOrderPage() {
             <label className="new-order-check"><input type="checkbox" checked={form.isCompleted} onChange={event => update({ isCompleted: event.target.checked })} />餐點已經給客人（直接列為已完成）</label>
           </fieldset>
           <div className="new-order-total"><span>合計</span><strong>{money(total)}</strong></div>
+          {menuError && <p className="merchant-orders-error" role="status">菜單沒有更新到最新：{menuError}</p>}
           {error && <p className="merchant-orders-error" role="alert">{error}</p>}
           {unconfirmed && !submitting && <p className="new-order-unconfirmed" role="status">這筆可能已經加進去了。請按「再確認一次」，不會重複加單。</p>}
           <button type="button" className="new-order-submit" disabled={submitting || (!unconfirmed && (!cart.length || blocked))} onClick={submit}>{submitting ? "正在加單…" : unconfirmed ? "再確認一次" : "送出加單"}</button>

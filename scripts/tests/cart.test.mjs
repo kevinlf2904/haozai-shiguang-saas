@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  addToCart, buildCartLine, CART_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, rebuildCart, rebuildNotice, refreshCart, selectionSummary, serializeCart,
+  addToCart, buildCartLine, CART_MAX_AGE_MS, MAX_QUANTITY, orderItems, parseSavedCart, pruneSavedCart, rebuildCart, rebuildNotice, refreshCart, selectionSummary, serializeCart,
 } from "../../src/lib/cart.mjs";
 
 const staple = {
@@ -103,4 +103,14 @@ test("an open page follows menu changes", () => {
   const [line] = refreshCart(cart, [withoutOption]);
   assert.equal(line.invalid, true);
   assert.equal(line.unitPrice, 125);
+});
+
+test("a dish that left the menu is also taken out of the saved cart", () => {
+  const text = serializeCart(cart, 5);
+  assert.equal(pruneSavedCart(text, menu), text);
+  const pruned = pruneSavedCart(text, later);
+  assert.deepEqual(parseSavedCart(pruned, CART_MAX_AGE_MS, 5).map(line => line.name), ["燒肉飯"]);
+  assert.equal(JSON.parse(pruned).savedAt, 5);
+  assert.equal(pruneSavedCart(text, []), null);
+  assert.equal(pruneSavedCart(null, menu), null);
 });

@@ -127,6 +127,14 @@ export function parseSavedCart(text, maxAgeMs, now = Date.now()) {
       && selection.optionIds.length <= 20 && selection.optionIds.every(id => isText(id, 36))));
 }
 
+/** Saved text without the dishes that left the menu, so they do not come back unnoticed later. */
+export function pruneSavedCart(text, menu) {
+  const lines = parseSavedCart(text, Infinity);
+  const kept = lines.filter(line => menu.some(product => product.id === line.productId));
+  if (kept.length === lines.length) return text;
+  return kept.length ? JSON.stringify({ ...JSON.parse(text), lines: kept }) : null;
+}
+
 /**
  * Turns saved lines back into a cart, using today's menu and prices.
  * - removed: dishes no longer on the menu; soldOut: sold out today; changed: options that must be chosen again.

@@ -30,5 +30,6 @@ export function refreshCart(cart: CartLine[], menu: MenuItem[]): CartLine[];
 export function orderItems(cart: CartLine[]): { productId: string; quantity: number; selections: CartSelection[] }[];
 export function serializeCart(cart: CartLine[], now?: number): string;
 export function parseSavedCart(text: string | null, maxAgeMs: number, now?: number): SavedLine[];
+export function pruneSavedCart(text: string | null, menu: MenuItem[]): string | null;
 export function rebuildCart(savedLines: SavedLine[], menu: MenuItem[], options?: { onlyOrderable?: boolean }): RebuiltCart;
 export function rebuildNotice(result: RebuiltCart, options?: { onlyOrderable?: boolean }): string;
