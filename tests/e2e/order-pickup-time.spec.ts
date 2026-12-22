@@ -68,8 +68,17 @@ test("外帶顧客選取餐時間 → 資料庫再檢查 → 查詢頁與接單�
   await picker.selectOption({ label: chosenLabel });
   await page.getByLabel("稱呼").fill(customers.scheduled);
   await page.getByLabel("聯絡電話").fill("0966000001");
+  // The server creates the order but the answer is lost: the page asks for an
+  // unchanged retry, which returns the same order instead of a second one.
+  await page.route("**/api/orders", async route => { await route.fetch(); await route.abort(); }, { times: 1 });
+  await page.getByRole("button", { name: /送出訂單/ }).click();
+  await expect(page.locator(".checkout-retry")).toBeVisible();
   await page.getByRole("button", { name: /送出訂單/ }).click();
   await expect(page.getByText("訂單已建立")).toBeVisible();
+  await expect(page.locator(".checkout-retry")).toHaveCount(0);
+  const { count } = await admin.from("orders").select("id", { count: "exact", head: true })
+    .eq("tenant_id", tenant!.id).eq("customer_name", customers.scheduled);
+  expect(count).toBe(1);
   await expect(page.locator(".checkout-pickup")).toHaveText("取餐時間 " + chosenLabel);
 
   await page.getByRole("link", { name: /查看訂單進度/ }).click();
