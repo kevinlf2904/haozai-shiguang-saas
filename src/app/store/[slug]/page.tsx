@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { shouldPollDocument, STOREFRONT_POLL_INTERVAL_MS } from "@/lib/polling-policy.mjs";
 import { LEGAL_PAGES_DRAFT } from "@/lib/legal";
@@ -80,6 +80,7 @@ export default function StorefrontPage() {
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [selectedProduct, setSelectedProduct] = useState<MenuItem | null>(null);
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string[]>>({});
+  const refreshStorefrontRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(Date.now()), 15_000);
@@ -111,6 +112,8 @@ export default function StorefrontPage() {
         setStoreSettings(result.settings);
         setCategories(nextCategories);
         setMenuItems(nextProducts);
+        // Keep an open options dialog in step with the latest menu (e.g. a dish just sold out).
+        setSelectedProduct(current => current ? nextProducts.find(product => product.id === current.id) ?? null : null);
         setActiveCategory(current => nextCategories.some(category => category.id === current) ? current : nextCategories[0]?.id || "");
         setCart(current => current.flatMap(line => {
           const item = nextProducts.find(product => product.id === line.item.id);
@@ -127,6 +130,7 @@ export default function StorefrontPage() {
         if (active) { hasLoaded = true; setSettingsLoading(false); }
       }
     };
+    refreshStorefrontRef.current = refreshStorefront;
     const refreshWhenVisible = () => { if (shouldPollDocument(document.visibilityState)) void refreshStorefront(); };
     void refreshStorefront();
     const interval = window.setInterval(refreshWhenVisible, STOREFRONT_POLL_INTERVAL_MS);
@@ -216,6 +220,9 @@ export default function StorefrontPage() {
         }),
       });
       const result = await response.json() as { order?: ConfirmedOrder; error?: string };
+      // 409 means the menu or hours changed (e.g. a dish just sold out): reload now
+      // so the cart marks the affected line instead of waiting for the next poll.
+      if (response.status === 409) void refreshStorefrontRef.current();
       if (!response.ok || !result.order) throw new Error(result.error || "訂單建立失敗，請稍後再試。");
       const confirmedTotal = Number(result.order.total);
       if (!Number.isFinite(confirmedTotal) || confirmedTotal < 0) throw new Error("訂單已送出，但金額資料異常，請聯絡店家確認。");

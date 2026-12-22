@@ -55,8 +55,7 @@ export function isSoldOutToday(soldOutOn, at = new Date()) {
  */
 export function isSoldOutColumnUnavailable(error) {
   if (!error) return false;
-  const unavailable = error.code === "42703" || error.code === "PGRST204" || error.code === "42501" ||
-    /column .*sold_out_on.* does not exist|could not find the .*sold_out_on.* column|permission denied for (table|column)/i.test(error.message || "");
+  const unavailable = error.code === "42703" || error.code === "PGRST204" || /sold_out_on/i.test(error.message || "");
   if (unavailable) console.warn("product_sold_out_column_unavailable", JSON.stringify({ code: error.code || null }));
   return unavailable;
 }
